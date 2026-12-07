@@ -8,7 +8,7 @@ Kjøres med PUBLISER.command. Første gang spør skriptet om:
 Hver kjøring laster opp kryptert portefølje (vault/portfolio.json.enc) og kurshistorikk
 (vault/price_history.json.enc). Opplastingen starter en ny bygging av mobilsiden.
 Passordet sendes aldri i klartekst: secreten krypteres med repoets offentlige nøkkel før den sendes."""
-import base64, getpass, json, os, sys, urllib.request, urllib.error
+import base64, getpass, json, os, ssl, sys, urllib.request, urllib.error
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,13 +39,23 @@ def write_private(f, text):
     finally:
         os.umask(old)
 
+def tls():
+    """Python fra python.org på Mac har ingen sertifikater som standard: bruk certifi sine."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+TLS = tls()
+
 def gh(method, path, token, body=None):
     req = urllib.request.Request(f'https://api.github.com/repos/{REPO}{path}', method=method,
                                  data=None if body is None else json.dumps(body).encode(),
                                  headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json',
                                           'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'portfolio-terminal'})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=60, context=TLS) as r:
             t = r.read()
             return json.loads(t) if t else {}
     except urllib.error.HTTPError as e:
