@@ -83,6 +83,11 @@ def main():
     (SITE / 'manifest.webmanifest').write_text(json.dumps({'name': 'Portefølje', 'short_name': 'Portefølje', 'start_url': '.', 'display': 'standalone',
                                                           'background_color': '#101316', 'theme_color': '#101316'}))
     print(f"Bygget: {len(snap['holdings'])} beholdninger, kurser {snap['asof']}, feil: {len(snap['errors'])}")
+    # Kursdatoer per type (uten navn/symboler: loggen er offentlig)
+    from collections import Counter
+    for t in ('Aksje', 'Fond'):
+        hs = [h for h in snap['holdings'] if (h['type'] == 'Aksje') == (t == 'Aksje')]
+        print(f"  {t}: kursdato {dict(sorted(Counter(str(h['date']) for h in hs).items()))}, dagsendring {dict(sorted(Counter(str(h['ddate']) for h in hs).items()))}")
 
 if __name__ == '__main__':
     main()
