@@ -1,0 +1,462 @@
+{
+ "schema_version": 3,
+ "holdings": [
+  {
+   "id": "demo-eqnr",
+   "name": "Demo Energi",
+   "symbol": "DEMO1.OL",
+   "mode": "yahoo",
+   "currency": "NOK",
+   "type": "Aksje",
+   "account": "ASK",
+   "quantity": 120,
+   "manual_price": null
+  },
+  {
+   "id": "demo-novo",
+   "name": "Demo Pharma B",
+   "symbol": "DEMO2.CO",
+   "mode": "yahoo",
+   "currency": "DKK",
+   "type": "Aksje",
+   "account": "ASK",
+   "quantity": 40,
+   "manual_price": null
+  },
+  {
+   "id": "demo-sap",
+   "name": "Demo Software",
+   "symbol": "DEMO3.DE",
+   "mode": "yahoo",
+   "currency": "EUR",
+   "type": "Aksje",
+   "account": "Pensjon",
+   "quantity": 15,
+   "manual_price": null
+  },
+  {
+   "id": "demo-old",
+   "name": "Demo Shipping (gammel kurs)",
+   "symbol": "DEMO4.OL",
+   "mode": "yahoo",
+   "currency": "NOK",
+   "type": "Aksje",
+   "account": "ASK",
+   "quantity": 300,
+   "manual_price": null
+  },
+  {
+   "id": "demo-div",
+   "name": "Demo Bank (ex-utbytte)",
+   "symbol": "DEMO5.OL",
+   "mode": "yahoo",
+   "currency": "NOK",
+   "type": "Aksje",
+   "account": "ASK",
+   "quantity": 200,
+   "manual_price": null,
+   "qty_change": {
+    "date": "2026-12-04",
+    "start_quantity": 150
+   }
+  },
+  {
+   "id": "demo-fund",
+   "name": "Demo Globalfond (manuell)",
+   "symbol": "",
+   "mode": "manual",
+   "currency": "NOK",
+   "type": "Fond",
+   "account": "ASK",
+   "quantity": 85.5,
+   "manual_price": 312.4,
+   "manual_date": "2026-11-20"
+  }
+ ],
+ "quotes": {
+  "DEMO1.OL": {
+   "price": 279.9,
+   "date": "2026-12-04",
+   "currency": "NOK",
+   "previous": {
+    "date": "2026-12-03",
+    "price": 275.4
+   },
+   "points": [
+    {
+     "date": "2026-12-02",
+     "price": 270
+    },
+    {
+     "date": "2026-12-03",
+     "price": 275.4
+    },
+    {
+     "date": "2026-12-04",
+     "price": 279.9
+    }
+   ],
+   "dividends": [],
+   "splits": [],
+   "fetched": "x"
+  },
+  "DEMO2.CO": {
+   "price": 396.1,
+   "date": "2026-12-04",
+   "currency": "DKK",
+   "previous": {
+    "date": "2026-12-03",
+    "price": 402.5
+   },
+   "points": [
+    {
+     "date": "2026-12-03",
+     "price": 402.5
+    },
+    {
+     "date": "2026-12-04",
+     "price": 396.1
+    }
+   ],
+   "dividends": [],
+   "splits": [],
+   "fetched": "x"
+  },
+  "DEMO3.DE": {
+   "price": 214.8,
+   "date": "2026-12-04",
+   "currency": "EUR",
+   "previous": {
+    "date": "2026-12-03",
+    "price": 211.2
+   },
+   "points": [
+    {
+     "date": "2026-12-03",
+     "price": 211.2
+    },
+    {
+     "date": "2026-12-04",
+     "price": 214.8
+    }
+   ],
+   "dividends": [],
+   "splits": [],
+   "fetched": "x"
+  },
+  "DEMO4.OL": {
+   "price": 40.6,
+   "date": "2026-11-28",
+   "currency": "NOK",
+   "previous": {
+    "date": "2026-11-27",
+    "price": 41.2
+   },
+   "points": [
+    {
+     "date": "2026-11-27",
+     "price": 41.2
+    },
+    {
+     "date": "2026-11-28",
+     "price": 40.6
+    }
+   ],
+   "dividends": [],
+   "splits": [],
+   "fetched": "x"
+  },
+  "DEMO5.OL": {
+   "price": 181.5,
+   "date": "2026-12-04",
+   "currency": "NOK",
+   "previous": {
+    "date": "2026-12-03",
+    "price": 188
+   },
+   "points": [
+    {
+     "date": "2026-12-03",
+     "price": 188
+    },
+    {
+     "date": "2026-12-04",
+     "price": 181.5
+    }
+   ],
+   "dividends": [
+    {
+     "date": "2026-12-04",
+     "amount": 7.5
+    }
+   ],
+   "splits": [],
+   "fetched": "x"
+  }
+ },
+ "fx": {
+  "DKK": {
+   "price": 1.578,
+   "date": "2026-12-04",
+   "currency": "NOK",
+   "previous": {
+    "date": "2026-12-03",
+    "price": 1.571
+   },
+   "points": [
+    {
+     "date": "2026-12-03",
+     "price": 1.571
+    },
+    {
+     "date": "2026-12-04",
+     "price": 1.578
+    }
+   ],
+   "dividends": [],
+   "splits": [],
+   "fetched": "x"
+  },
+  "EUR": {
+   "price": 11.76,
+   "date": "2026-12-04",
+   "currency": "NOK",
+   "previous": {
+    "date": "2026-12-03",
+    "price": 11.71
+   },
+   "points": [
+    {
+     "date": "2026-12-03",
+     "price": 11.71
+    },
+    {
+     "date": "2026-12-04",
+     "price": 11.76
+    }
+   ],
+   "dividends": [],
+   "splits": [],
+   "fetched": "x"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-11-24",
+   "value": 152000,
+   "accounts": {
+    "ASK": 132240.0,
+    "Pensjon": 19760.0
+   },
+   "recorded": "2026-11-24"
+  },
+  {
+   "date": "2026-11-25",
+   "value": 153400,
+   "accounts": {
+    "ASK": 133458.0,
+    "Pensjon": 19942.0
+   },
+   "recorded": "2026-11-25"
+  },
+  {
+   "date": "2026-11-26",
+   "value": 151900,
+   "accounts": {
+    "ASK": 132153.0,
+    "Pensjon": 19747.0
+   },
+   "recorded": "2026-11-26"
+  },
+  {
+   "date": "2026-11-27",
+   "value": 154800,
+   "accounts": {
+    "ASK": 134676.0,
+    "Pensjon": 20124.0
+   },
+   "recorded": "2026-11-27"
+  },
+  {
+   "date": "2026-11-30",
+   "value": 156100,
+   "accounts": {
+    "ASK": 135807.0,
+    "Pensjon": 20293.0
+   },
+   "recorded": "2026-11-30"
+  },
+  {
+   "date": "2026-12-01",
+   "value": 155300,
+   "accounts": {
+    "ASK": 135111.0,
+    "Pensjon": 20189.0
+   },
+   "recorded": "2026-12-01"
+  },
+  {
+   "date": "2026-12-02",
+   "value": 157900,
+   "accounts": {
+    "ASK": 137373.0,
+    "Pensjon": 20527.0
+   },
+   "recorded": "2026-12-02"
+  },
+  {
+   "date": "2026-12-03",
+   "value": 158600,
+   "accounts": {
+    "ASK": 137982.0,
+    "Pensjon": 20618.0
+   },
+   "recorded": "2026-12-03"
+  }
+ ],
+ "last_refresh": "2026-12-04T15:00:00+01:00",
+ "errors": [],
+ "snapshot_note": null,
+ "transactions": [
+  {
+   "id": "t1",
+   "holding_id": "demo-eqnr",
+   "type": "buy",
+   "date": "2023-03-14",
+   "quantity": 80,
+   "price": 245.0,
+   "currency": "NOK",
+   "fx_rate": 1.0,
+   "fx_source": "NOK",
+   "fx_date": "2023-03-14",
+   "fee_nok": 39,
+   "note": ""
+  },
+  {
+   "id": "t2",
+   "holding_id": "demo-eqnr",
+   "type": "buy",
+   "date": "2024-08-02",
+   "quantity": 60,
+   "price": 262.5,
+   "currency": "NOK",
+   "fx_rate": 1.0,
+   "fx_source": "NOK",
+   "fx_date": "2024-08-02",
+   "fee_nok": 39,
+   "note": ""
+  },
+  {
+   "id": "t3",
+   "holding_id": "demo-eqnr",
+   "type": "sell",
+   "date": "2025-05-20",
+   "quantity": 20,
+   "price": 301.0,
+   "currency": "NOK",
+   "fx_rate": 1.0,
+   "fx_source": "NOK",
+   "fx_date": "2025-05-20",
+   "fee_nok": 39,
+   "note": ""
+  },
+  {
+   "id": "t4",
+   "holding_id": "demo-novo",
+   "type": "buy",
+   "date": "2024-02-12",
+   "quantity": 40,
+   "price": 520.0,
+   "currency": "DKK",
+   "fx_rate": 1.52,
+   "fx_source": "manuell",
+   "fx_date": "2024-02-12",
+   "fee_nok": 99,
+   "note": ""
+  },
+  {
+   "id": "t5",
+   "holding_id": "demo-sap",
+   "type": "buy",
+   "date": "2025-01-08",
+   "quantity": 15,
+   "price": 182.0,
+   "currency": "EUR",
+   "fx_rate": 11.79,
+   "fx_source": "manuell",
+   "fx_date": "2025-01-08",
+   "fee_nok": 149,
+   "note": ""
+  },
+  {
+   "id": "t6",
+   "holding_id": "demo-div",
+   "type": "buy",
+   "date": "2026-06-01",
+   "quantity": 150,
+   "price": 170.0,
+   "currency": "NOK",
+   "fx_rate": 1.0,
+   "fx_source": "NOK",
+   "fx_date": "2026-06-01",
+   "fee_nok": 49,
+   "note": ""
+  },
+  {
+   "id": "t7",
+   "holding_id": "demo-div",
+   "type": "buy",
+   "date": "2026-12-04",
+   "quantity": 50,
+   "price": 182.0,
+   "currency": "NOK",
+   "fx_rate": 1.0,
+   "fx_source": "NOK",
+   "fx_date": "2026-12-04",
+   "fee_nok": 49,
+   "note": ""
+  },
+  {
+   "id": "d1",
+   "holding_id": "demo-eqnr",
+   "type": "dividend",
+   "date": "2024-05-28",
+   "amount_nok": 1120,
+   "tax_nok": 0,
+   "quantity": null,
+   "price": null,
+   "currency": "NOK",
+   "fx_rate": null,
+   "source": "manuell",
+   "note": ""
+  },
+  {
+   "id": "d2",
+   "holding_id": "demo-eqnr",
+   "type": "dividend",
+   "date": "2025-05-27",
+   "amount_nok": 1650,
+   "tax_nok": 0,
+   "quantity": null,
+   "price": null,
+   "currency": "NOK",
+   "fx_rate": null,
+   "source": "manuell",
+   "note": ""
+  },
+  {
+   "id": "d3",
+   "holding_id": "demo-novo",
+   "type": "dividend",
+   "date": "2025-03-31",
+   "amount_nok": 412,
+   "tax_nok": 152,
+   "quantity": null,
+   "price": null,
+   "currency": "NOK",
+   "fx_rate": null,
+   "source": "manuell",
+   "note": ""
+  }
+ ]
+}

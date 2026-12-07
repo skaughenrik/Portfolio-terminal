@@ -1,0 +1,16 @@
+# Personlige finansdata skal aldri inn i Git
+data/
+backup-*/
+*.tmp
+*.xlsx
+*.csv
+
+# Miljø
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Mobilside: bygges av GitHub Actions, aldri i Git (vault/ er kryptert og skal med)
+work/
+site/

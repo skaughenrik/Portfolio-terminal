@@ -1,0 +1,92 @@
+"""Publiser porteføljen fra Macen til GitHub (kryptert), slik at mobilsiden kan oppdateres uten Macen.
+
+Kjøres med PUBLISER.command. Første gang spør skriptet om:
+  - et passord for mobilsiden (minst 12 tegn). Lagres i data/mobil-passord.txt (aldri i Git) og settes
+    automatisk som GitHub-secret PORTFOLIO_PASSWORD, så du slipper å gjøre det selv.
+  - en GitHub-token (fine-grained, kun dette repoet) med rettighetene
+    Contents: Read and write  og  Secrets: Read and write. Lagres i data/github-token.txt.
+Hver kjøring laster opp kryptert portefølje (vault/portfolio.json.enc) og kurshistorikk
+(vault/price_history.json.enc). Opplastingen starter en ny bygging av mobilsiden.
+Passordet sendes aldri i klartekst: secreten krypteres med repoets offentlige nøkkel før den sendes."""
+import base64, getpass, json, os, sys, urllib.request, urllib.error
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / 'data'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import crypto  # noqa: E402
+
+CONFIG = json.loads((Path(__file__).parent / 'config.json').read_text())
+REPO = CONFIG['repo']
+PW_FILE, TOKEN_FILE, SECRET_SET = 'mobil-passord.txt', 'github-token.txt', 'mobil-secret-satt.txt'
+
+def secret(name, prompt, minlen, confirm=False):
+    f = DATA / name
+    if f.exists() and f.read_text().strip():
+        return f.read_text().strip()
+    v = getpass.getpass(prompt).strip()
+    if len(v) < minlen:
+        sys.exit(f'For kort (minst {minlen} tegn).')
+    if confirm and getpass.getpass('Gjenta passordet: ').strip() != v:
+        sys.exit('Passordene var ulike. Prøv igjen.')
+    write_private(f, v)
+    return v
+
+def write_private(f, text):
+    old = os.umask(0o077)
+    try:
+        f.write_text(text)
+    finally:
+        os.umask(old)
+
+def gh(method, path, token, body=None):
+    req = urllib.request.Request(f'https://api.github.com/repos/{REPO}{path}', method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json',
+                                          'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'portfolio-terminal'})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            t = r.read()
+            return json.loads(t) if t else {}
+    except urllib.error.HTTPError as e:
+        if e.code == 404 and method == 'GET':
+            return None
+        msg = e.read().decode()[:300]
+        if e.code in (401, 403):
+            sys.exit(f'GitHub avviste tokenen ({e.code}). Sjekk at den gjelder {REPO} og har Contents og Secrets: '
+                     f'Read and write. Slett data/{TOKEN_FILE} og kjør på nytt for å legge inn en ny.\n{msg}')
+        sys.exit(f'GitHub svarte {e.code}: {msg}')
+
+def set_password_secret(token, password):
+    from nacl import encoding, public
+    k = gh('GET', '/actions/secrets/public-key', token)
+    if not k:
+        sys.exit('Fant ikke repoets nøkkel for secrets. Har tokenen Secrets: Read and write?')
+    sealed = public.SealedBox(public.PublicKey(k['key'].encode(), encoding.Base64Encoder())).encrypt(password.encode())
+    gh('PUT', '/actions/secrets/PORTFOLIO_PASSWORD', token,
+       {'encrypted_value': base64.b64encode(sealed).decode(), 'key_id': k['key_id']})
+
+def upload(token, src, dest, password, message):
+    box = crypto.encrypt(src.read_bytes(), password)
+    body = {'message': message, 'content': base64.b64encode(json.dumps(box).encode()).decode()}
+    cur = gh('GET', f'/contents/{dest}', token)
+    if cur and cur.get('sha'):
+        body['sha'] = cur['sha']
+    gh('PUT', f'/contents/{dest}', token, body)
+
+def main():
+    password = secret(PW_FILE, 'Velg passord for mobilsiden (minst 12 tegn): ', 12, confirm=True)
+    token = secret(TOKEN_FILE, 'Lim inn GitHub-token (vises ikke): ', 20)
+    flag = DATA / SECRET_SET
+    if not flag.exists():
+        set_password_secret(token, password)
+        write_private(flag, 'PORTFOLIO_PASSWORD satt i GitHub. Slett denne filen hvis passordet endres.\n')
+        print('Passordet er lagret som secret i GitHub.')
+    cache = DATA / 'price_history.json'
+    if cache.exists():   # gir GitHub en ferdig kurshistorikk, så første bygging slipper å hente alt fra Yahoo
+        upload(token, cache, 'vault/price_history.json.enc', password, 'Oppdater kryptert kurshistorikk')
+    upload(token, DATA / 'portfolio.json', 'vault/portfolio.json.enc', password, 'Oppdater kryptert portefølje')
+    print(f'Ferdig. Mobilsiden bygges på nytt om 1–3 minutter: https://{REPO.split("/")[0]}.github.io/{REPO.split("/")[1]}/')
+
+if __name__ == '__main__':
+    main()
