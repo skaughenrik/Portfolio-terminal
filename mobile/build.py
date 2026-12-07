@@ -85,6 +85,8 @@ def main():
     print(f"Bygget: {len(snap['holdings'])} beholdninger, kurser {snap['asof']}, feil: {len(snap['errors'])}")
     # Kursdatoer per type (uten navn/symboler: loggen er offentlig)
     from collections import Counter
+    s2 = app.load()
+    print(f"  Yahoo ga eldre serie enn lagret for {sum(1 for q in s2['quotes'].values() if q.get('kept_newer'))} papirer (nyeste kurs beholdt)")
     for t in ('Aksje', 'Fond'):
         hs = [h for h in snap['holdings'] if (h['type'] == 'Aksje') == (t == 'Aksje')]
         print(f"  {t}: kursdato {dict(sorted(Counter(str(h['date']) for h in hs).items()))}, dagsendring {dict(sorted(Counter(str(h['ddate']) for h in hs).items()))}")

@@ -447,6 +447,18 @@ def state(s):
 
 OFFLINE = bool(os.environ.get('PORTFOLIO_OFFLINE'))   # demo: ingen kall til Yahoo
 
+def keep_newest(old, new):
+    """Yahoo leverer av og til en serie som mangler siste handelsdag (f.eks. rundt midnatt).
+    Da beholdes de nyere sluttkursene vi allerede har, i stedet for å gå tilbake i tid."""
+    if not old or not old.get('points') or old['date'] <= new['date'] or old.get('currency') != new.get('currency'):
+        return new
+    later = [p for p in old['points'] if p['date'] > new['date']]
+    pts = new['points'] + later
+    keep = lambda xs, key: xs + [x for x in old.get(key, []) if x['date'] > new['date']]
+    return {**new, 'price': pts[-1]['price'], 'date': pts[-1]['date'], 'previous': pts[-2] if len(pts) > 1 else None,
+            'points': pts, 'dividends': keep(new.get('dividends', []), 'dividends'),
+            'splits': keep(new.get('splits', []), 'splits'), 'kept_newer': True}
+
 def refresh(fetch=yahoo_quote, retry=True):
     if OFFLINE and fetch is yahoo_quote:
         with LOCK:
@@ -484,8 +496,10 @@ def refresh(fetch=yahoo_quote, retry=True):
             for i, t in enumerate(s.get('transactions', [])):
                 if t['id'] in resolved and (t.get('price') is None or not t.get('fx_rate')):
                     s['transactions'][i] = resolved[t['id']]
-            s['quotes'].update(quotes)
-            s['fx'].update(fx)
+            for k, v in quotes.items():
+                s['quotes'][k] = keep_newest(s['quotes'].get(k), v)
+            for k, v in fx.items():
+                s['fx'][k] = keep_newest(s['fx'].get(k), v)
             held = {h['symbol'] for h in s['holdings'] if h['mode'] == 'yahoo'}
             s['quotes'] = {k: v for k, v in s['quotes'].items() if k in held}
             s['last_refresh'] = now()

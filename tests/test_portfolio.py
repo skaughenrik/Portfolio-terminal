@@ -557,3 +557,33 @@ class MobileCrypto(unittest.TestCase):
         with self.assertRaises(Exception):
             self.c.decrypt(box, 'feil-passord-1234')
         self.assertNotEqual(box['salt'], self.c.encrypt(data, 'riktig-passord-123')['salt'])
+
+
+class KeepNewest(unittest.TestCase):
+    """En Yahoo-serie som mangler siste dag skal ikke flytte kursen bakover i tid."""
+    def test_older_fetch_keeps_newer_close(self):
+        old = quote('NOK', [('2026-12-03', 100), ('2026-12-04', 102), ('2026-12-07', 105)])
+        new = quote('NOK', [('2026-12-03', 100), ('2026-12-04', 102.5)])
+        m = app.keep_newest(old, new)
+        self.assertEqual((m['date'], m['price']), ('2026-12-07', 105))
+        self.assertEqual(m['previous'], {'date': '2026-12-04', 'price': 102.5})   # ny data vinner for overlappende dager
+        self.assertEqual([p['date'] for p in m['points']], ['2026-12-03', '2026-12-04', '2026-12-07'])
+
+    def test_newer_fetch_replaces(self):
+        old = quote('NOK', [('2026-12-03', 100), ('2026-12-04', 102)])
+        new = quote('NOK', [('2026-12-04', 102), ('2026-12-07', 104)])
+        self.assertIs(app.keep_newest(old, new), new)
+        self.assertIs(app.keep_newest(None, new), new)
+
+    def test_currency_change_takes_new(self):
+        old = quote('NOK', [('2026-12-04', 1), ('2026-12-07', 2)])
+        new = quote('EUR', [('2026-12-03', 1), ('2026-12-04', 1)])
+        self.assertIs(app.keep_newest(old, new), new)
+
+    def test_refresh_does_not_go_back(self):
+        s = state([holding('a', 'AAA.OL', 10)], {'AAA.OL': quote('NOK', [('2026-12-03', 100), ('2026-12-04', 110)])})
+        app.save(s)
+        stale = quote('NOK', [('2026-12-02', 95), ('2026-12-03', 100)])
+        r = app.refresh(fetch=lambda k: stale, retry=False)
+        self.assertEqual(r['holdings'][0]['date'], '2026-12-04')
+        self.assertEqual(r['holdings'][0]['price'], 110)
