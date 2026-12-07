@@ -18,7 +18,7 @@ small,.dim{color:var(--dim);font-size:12px}.pos{color:var(--green)}.neg{color:va
 #lock label{display:flex;gap:8px;align-items:center;color:var(--dim);font-size:13px}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px}
 .top h1{font-size:30px;letter-spacing:-.04em;margin:4px 0 2px;font-family:var(--mono)}
-.refresh{border:1px solid var(--line);background:transparent;border-radius:8px;padding:8px 11px;font-size:13px;white-space:nowrap;text-decoration:none;color:var(--text)}
+.refresh:disabled{opacity:.5}.refresh{border:1px solid var(--line);background:transparent;border-radius:8px;padding:8px 11px;font-size:13px;white-space:nowrap;text-decoration:none;color:var(--text)}
 .day{font:600 15px var(--mono)}
 .cards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
 .card,.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px}
@@ -68,16 +68,55 @@ const dd = s => s ? s.slice(8, 10) + '.' + s.slice(5, 7) + '.' + s.slice(0, 4) :
 const ub = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const store = {get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }};
 
-async function decrypt(pw) {
+async function decrypt(pw, box = BOX) {
+  const BOX_ = box;
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
-  const key = await crypto.subtle.deriveKey({name: 'PBKDF2', salt: ub(BOX.salt), iterations: BOX.iter, hash: 'SHA-256'}, base, {name: 'AES-GCM', length: 256}, false, ['decrypt']);
-  const pt = await crypto.subtle.decrypt({name: 'AES-GCM', iv: ub(BOX.iv)}, key, ub(BOX.ct));
+  const key = await crypto.subtle.deriveKey({name: 'PBKDF2', salt: ub(BOX_.salt), iterations: BOX_.iter, hash: 'SHA-256'}, base, {name: 'AES-GCM', length: 256}, false, ['decrypt']);
+  const pt = await crypto.subtle.decrypt({name: 'AES-GCM', iv: ub(BOX_.iv)}, key, ub(BOX_.ct));
   return JSON.parse(new TextDecoder().decode(pt));
 }
 async function unlock(pw, remember) {
   try { D = await decrypt(pw); } catch { $('lerr').textContent = 'Feil passord'; store.set('pt_pw', null); return; }
+  PW = pw; CUR = BOX.ct;
   if (remember) store.set('pt_pw', pw);
   $('lock').hidden = true; $('app').hidden = false; render();
+  fresh();
+}
+let PW, CUR, busy = false;
+// GitHub Pages og Safari mellomlagrer siden i opptil 10 min: hent nyeste versjon direkte og vis den hvis den er nyere.
+async function fresh() {
+  try {
+    const html = await (await fetch(location.pathname + '?t=' + Date.now(), {cache: 'no-store'})).text();
+    const m = html.match(/const BOX = (\{.*?\});/s); if (!m) return false;
+    const box = JSON.parse(m[1]); if (box.ct === CUR) return false;
+    const d = await decrypt(PW, box); CUR = box.ct; D = d; render(); return true;
+  } catch { return false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && PW && !busy) fresh(); });
+// «Oppdater nå»: starter GitHub-jobben som henter kurser, venter til den er ferdig og viser resultatet.
+async function refreshNow() {
+  const api = `https://api.github.com/repos/${D.repo}/actions`, h = {Authorization: 'Bearer ' + D.dispatch, Accept: 'application/vnd.github+json'};
+  const say = t => { const e = $('rstat'); if (e) e.textContent = t; };
+  if (busy) return; busy = true; $('rbtn').disabled = true;
+  const t0 = Date.now() - 30000;
+  try {
+    say('Starter …');
+    const r = await fetch(`${api}/workflows/mobil.yml/dispatches`, {method: 'POST', headers: h, body: JSON.stringify({ref: 'main'})});
+    if (r.status !== 204) throw new Error(r.status === 401 || r.status === 403 || r.status === 404 ? 'Oppdaterings-tokenen mangler tilgang eller er utløpt' : 'GitHub svarte ' + r.status);
+    for (let i = 0; i < 60; i++) {
+      await new Promise(ok => setTimeout(ok, 6000));
+      say(`Henter kurser … ${Math.round((Date.now() - t0 - 30000) / 1000)} s`);
+      const q = await (await fetch(`${api}/runs?event=workflow_dispatch&per_page=1`, {headers: h, cache: 'no-store'})).json();
+      const run = (q.workflow_runs || [])[0];
+      if (!run || Date.parse(run.created_at) < t0 || run.status !== 'completed') continue;
+      if (run.conclusion !== 'success') throw new Error('Oppdateringen feilet på GitHub');
+      say('Publiserer …');
+      for (let j = 0; j < 12; j++) { if (await fresh()) { busy = false; $('rbtn').disabled = false; say('Oppdatert ' + new Date().toLocaleTimeString('nb-NO', {hour: '2-digit', minute: '2-digit'})); return; } await new Promise(ok => setTimeout(ok, 5000)); }
+      throw new Error('Ny versjon ikke synlig ennå, prøv igjen om litt');
+    }
+    throw new Error('Tok for lang tid');
+  } catch (e) { say(e.message); }
+  busy = false; const b = $('rbtn'); if (b) b.disabled = false;
 }
 $('lf').onsubmit = e => { e.preventDefault(); unlock($('pw').value, $('remember').checked); };
 let D, per = '1Å', view = 'alle', sort = 'value', open = new Set();
@@ -100,7 +139,8 @@ function render() {
   const repo = D.repo || '';
   let html = `<div class="top"><div><div class="eyebrow">PORTEFØLJE · NOK</div><h1>${nf(total)}</h1>`
     + `<div class="day ${tn(T.pnl)}">${sg(T.pnl)} kr · ${pc(T.pct)}</div><small>${T.date === D.daily_date ? 'i dag' : 'siste kursdag ' + dd(T.date)} · kurser ${new Date(D.asof).toLocaleString('nb-NO', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}</small></div>`
-    + (repo ? `<a class="refresh" href="https://github.com/${repo}/actions/workflows/mobil.yml" target="_blank" rel="noopener">↻ Oppdater nå</a>` : '') + `</div>`;
+    + (D.dispatch ? `<div style="text-align:right"><button class="refresh" id="rbtn" ${busy ? 'disabled' : ''}>↻ Oppdater nå</button><br><small id="rstat"></small></div>`
+      : repo ? `<a class="refresh" href="https://github.com/${repo}/actions/workflows/mobil.yml" target="_blank" rel="noopener">↻ Oppdater nå</a>` : '') + `</div>`;
   if (D.errors.length) html += `<div class="note">Kursfeil for ${D.errors.length}: ${esc(D.errors.map(e => e.split(':')[0]).join(', '))}. Sist kjente kurs brukes.</div>`;
   const card = (l, s) => `<div class="card"><label>${l}</label><div class="v">${nf(s.value)}</div><div class="${tn(s.pnl)}" style="font:12px var(--mono)">${sg(s.pnl)} · ${pc(s.pct)}</div><small>gevinst <span class="${tn(s.gain)}">${sg(s.gain)}</span></small></div>`;
   html += `<div class="cards">${card('AKSJER', S)}${card('FOND', F)}</div>`;
@@ -108,12 +148,13 @@ function render() {
     + `<div class="sum" id="psum"></div></div><svg id="ch" viewBox="0 0 400 180" preserveAspectRatio="none"></svg><div class="chips" id="chips"></div></div>`;
   html += `<div class="seg" id="seg">${[['alle', 'Alle'], ['aksjer', 'Aksjer'], ['fond', 'Fond']].map(([k, l]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   html += `<div class="sorts" id="sorts">${[['value', 'Verdi'], ['daily', 'I dag kr'], ['change', 'I dag %'], ['gain', 'Gevinst'], ['gain_pct', 'Avkastning'], ['irr', 'Årlig'], ['name', 'Navn']].map(([k, l]) => `<button data-s="${k}" class="${sort === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="list"></div>`;
-  html += `<footer>Oppdateres automatisk hver halvtime i børstiden. Avkastning per periode er tidsvektet og inkluderer utbytte. Kjøp, salg og nye fond registreres i appen på Macen og publiseres derfra. <a href="#" id="logout" style="color:var(--dim)">Logg ut</a></footer>`;
+  html += `<footer>Oppdateres automatisk hvert kvarter i børstiden. Avkastning per periode er tidsvektet og inkluderer utbytte. Kjøp, salg og nye fond registreres i appen på Macen og publiseres derfra. <a href="#" id="logout" style="color:var(--dim)">Logg ut</a></footer>`;
   $('app').innerHTML = html;
   $('chips').onclick = e => { const c = e.target.closest('[data-p]'); if (c) { per = c.dataset.p; chart(); } };
   $('seg').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { view = b.dataset.v; render(); } };
   $('sorts').onclick = e => { const b = e.target.closest('[data-s]'); if (b) { sort = b.dataset.s; render(); } };
   $('list').onclick = e => { const r = e.target.closest('.row'); if (!r) return; const k = r.parentElement.dataset.k; open.has(k) ? open.delete(k) : open.add(k); r.parentElement.classList.toggle('open'); };
+  if ($('rbtn')) $('rbtn').onclick = refreshNow;
   $('logout').onclick = e => { e.preventDefault(); store.set('pt_pw', null); location.reload(); };
   chart(); list(H, total);
 }

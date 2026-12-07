@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['vault/**', 'mobile/**', 'app.py', '.github/workflows/mobil.yml']
+    paths: ['vault/portfolio.json.enc', 'mobile/**', 'app.py', '.github/workflows/mobil.yml']
   schedule:
-    - cron: '*/30 7-16 * * 1-5'   # hver halvtime 08–17/09–18 norsk tid, hverdager (UTC i cron)
+    - cron: '*/15 7-16 * * 1-5'   # hvert kvarter 08–17 norsk vintertid (09–18 sommertid), hverdager (UTC i cron)
     - cron: '30 18 * * 1-5'       # etter at fondskursene er satt
     - cron: '0 6 * * *'           # morgen, hver dag
 
@@ -64,6 +64,7 @@ jobs:
         if: steps.ready.outputs.ok == 'true'
         env:
           PORTFOLIO_PASSWORD: ${{ secrets.PORTFOLIO_PASSWORD }}
+          PORTFOLIO_DISPATCH_TOKEN: ${{ secrets.PORTFOLIO_DISPATCH_TOKEN }}
         run: python mobile/build.py
       - name: Lagre kurshistorikk
         if: steps.ready.outputs.ok == 'true' && hashFiles('work/price_history.json') != ''

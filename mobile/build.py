@@ -43,7 +43,9 @@ def snapshot(app, st, s):
     return {'asof': st.get('last_refresh'), 'daily_date': st.get('daily_date'), 'holdings': H, 'errors': st.get('errors', []),
             'periods': [[q['period'], round(q['twr'], 2), round(q['gain']), q['from'], q['partial']] for q in r['periods']],
             'points': slim(r['points']), 'irr': (st.get('performance') or {}).get('irr'), 'version': st.get('version'),
-            'repo': os.environ.get('GITHUB_REPOSITORY', '')}
+            'repo': os.environ.get('GITHUB_REPOSITORY', ''),
+            # token som bare kan starte oppdateringen (Actions), ligger kryptert sammen med dataene
+            'dispatch': os.environ.get('PORTFOLIO_DISPATCH_TOKEN', '')}
 
 def seed_newer(cache, password):
     """True når Macens kurshistorikk er nyere enn den GitHub har lagret selv."""
