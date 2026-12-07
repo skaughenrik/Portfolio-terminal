@@ -46,7 +46,7 @@ Mobilsiden er en kryptert, skrivebeskyttet oversikt på GitHub Pages. GitHub hen
 
 1. Kjør `bash PUBLISER.command` på Macen. Første gang velger du et passord for mobilsiden og limer inn en GitHub-token
    (fine-grained, kun dette repoet, Contents og Secrets: Read and write). Passordet settes automatisk som secret `PORTFOLIO_PASSWORD`.
-2. Åpne `https://<bruker>.github.io/portfolio-terminal/` på mobilen, skriv passordet og legg siden til på Hjem-skjermen.
+2. Åpne `https://skaughenrik.github.io/Portfolio-terminal/ (stor P, adressen skiller mellom store og små bokstaver)` på mobilen, skriv passordet og legg siden til på Hjem-skjermen.
 3. Oppdater nå: trykk «↻ Oppdater nå» på siden og så «Run workflow» (krever innlogging på GitHub).
 4. Kjør `PUBLISER.command` igjen når du har endret beholdninger eller transaksjoner i appen.
 
