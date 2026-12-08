@@ -388,7 +388,10 @@ class Reconstructed(unittest.TestCase):
         self.s = state([holding('a', 'A.OL', 20)], {'A.OL': quote('NOK', [('2026-11-30', 110), ('2026-12-01', 121)])})
         self.cache = {'built': DAY, 'symbols': {'A.OL': {'currency': 'NOK', 'start': '2026-11-23',
                       'points': [['2026-11-23', 100], ['2026-11-24', 110], ['2026-11-25', 110], ['2026-11-26', 121],
-                                 ['2026-11-27', 121]]}}, 'fx': {}, 'errors': []}
+                                 ['2026-11-27', 121]]},
+                      app.BENCHMARK_KEY: {'currency': 'NOK', 'start': '2026-11-23', 'symbol': 'IDX.OL',
+                                          'points': [['2026-11-23', 1000], ['2026-11-24', 1010], ['2026-11-26', 1050], ['2026-11-27', 1100]]}},
+                      'fx': {}, 'errors': []}
         T = lambda **kw: app.save_transaction(self.s, {'holding_id': 'a', **kw})
         T(type='buy', date='2026-11-23', quantity=10, price=100)
         T(type='buy', date='2026-11-25', quantity=10, price=110)
@@ -461,6 +464,79 @@ class Reconstructed(unittest.TestCase):
         c = app.rebuild_cache(self.s, lambda sym, start: ('NOK', [['2026-11-23', 100.0]]))
         self.assertEqual(c['symbols']['A.OL']['start'], '2026-11-23')
         self.assertEqual(c['errors'], [])
+
+    def test_twr_index_matches_periods(self):
+        pts = app.portfolio_series(self.s, self.cache, '2026-11-27')['points']
+        idx = app.twr_index(pts)
+        # Håndregnet: 1 · 1,1 · (2200−1100−1100)/2200=0 → 1,1 · 1,1 → 1,21 · 1,21
+        for a, b in zip(idx, [1.0, 1.1, 1.1, 1.21, 1.21]):
+            self.assertAlmostEqual(a, b)
+        per = {x['period']: x for x in app.period_returns(pts, '2026-12-01')}
+        self.assertAlmostEqual((idx[-1] / idx[1] - 1) * 100, per['1U']['twr'])    # fra 24.11
+
+    def test_benchmark_periods(self):
+        view = app.history_view(self.s, self.cache, '2026-12-01')
+        b = view['benchmark']
+        self.assertEqual(b['symbol'], 'IDX.OL')
+        self.assertAlmostEqual(b['periods']['ALLE'], 10.0)                      # 1100 / 1000 − 1
+        self.assertAlmostEqual(b['periods']['1U'], (1100 / 1010 - 1) * 100)     # fra 24.11
+        self.assertEqual(b['levels'], [1000, 1010, 1010, 1050, 1100, 1100, 1100])   # 25.11 bruker 24.11; 30.11 og 1.12 bruker 27.11
+        self.assertIsNone(app.history_view(self.s, self.cache, '2026-12-01', only='a')['benchmark'])
+        self.assertIsNone(app.history_view(self.s, {**self.cache, 'symbols': {'A.OL': self.cache['symbols']['A.OL']}}, '2026-12-01')['benchmark'])
+
+    def test_benchmark_fallback_and_failure(self):
+        def fetch(sym, start):
+            if sym == 'OSEBX.OL':
+                raise ValueError('ukjent')
+            return 'NOK', [['2026-11-23', 5.0]]
+        old = app.BENCHMARK_SYMBOLS
+        app.BENCHMARK_SYMBOLS = ['OSEBX.OL', 'ALT.OL']
+        try:
+            c = app.rebuild_cache(self.s, fetch)
+            self.assertEqual(c['symbols'][app.BENCHMARK_KEY]['symbol'], 'ALT.OL')
+            c = app.rebuild_cache(self.s, lambda sym, start: (_ for _ in ()).throw(ValueError('nei')) if sym != 'A.OL' else ('NOK', [['2026-11-23', 1.0]]))
+            self.assertTrue(any(e.startswith('Indeks:') for e in c['errors']))
+            c['built'] = DAY
+            self.assertFalse(app.cache_stale(self.s, c, DAY))     # ikke bygg på nytt hele dagen fordi indeksen feilet
+        finally:
+            app.BENCHMARK_SYMBOLS = old
+
+
+class Meta(unittest.TestCase):
+    def test_domain_of(self):
+        self.assertEqual(app.domain_of('https://www.example.com/om-oss'), 'example.com')
+        self.assertEqual(app.domain_of('Example.NO'), 'example.no')
+        self.assertEqual(app.domain_of('http://ir.example.co.uk'), 'ir.example.co.uk')
+        self.assertEqual(app.domain_of('ikke et domene'), '')
+        self.assertEqual(app.domain_of(None), '')
+
+    def test_refresh_meta_and_due(self):
+        s = state([holding('a', 'A.OL', 1), holding('b', 'B.OL', 1)], {})
+        self.assertEqual(app.meta_due(s, {}, DAY), ['A.OL', 'B.OL'])
+        def fetch(sym):
+            if sym == 'B.OL':
+                raise ValueError('nede')
+            return {'domain': 'a.no', 'sector': 'Energi', 'industry': '', 'country': 'Norge'}
+        m = app.refresh_meta(s, {}, fetch, DAY)
+        self.assertEqual(m['A.OL']['sector'], 'Energi')
+        self.assertIn('error', m['B.OL'])
+        self.assertEqual(app.meta_due(s, m, DAY), [])
+        self.assertEqual(app.meta_due(s, m, '2026-12-20'), ['B.OL'])          # feil prøves igjen etter 7 dager
+        self.assertEqual(app.meta_due(s, m, '2027-01-10'), ['A.OL', 'B.OL'])  # info fornyes etter 30 dager
+        # Feiler et nytt oppslag, beholdes gammel info
+        m2 = app.refresh_meta(s, m, lambda sym: (_ for _ in ()).throw(ValueError('x')), '2027-01-10')
+        self.assertEqual(m2['A.OL']['sector'], 'Energi')
+
+    def test_holding_meta_and_website(self):
+        meta = {'A.OL': {'domain': 'yahoo-side.no', 'sector': 'Finans', 'country': 'Norge', 'fetched': DAY}}
+        h = holding('a', 'A.OL', 1)
+        self.assertEqual(app.holding_meta(h, meta), {'domain': 'yahoo-side.no', 'sector': 'Finans', 'country': 'Norge'})
+        self.assertEqual(app.holding_meta({**h, 'website': 'egen.no'}, meta)['domain'], 'egen.no')
+        s = state([], {})
+        x = app.upsert_holding(s, {'name': 'X', 'symbol': 'X.OL', 'quantity': 1, 'website': 'https://www.x-firma.no/'})
+        self.assertEqual(x['website'], 'x-firma.no')
+        with self.assertRaises(ValueError):
+            app.upsert_holding(s, {'name': 'Y', 'symbol': 'Y.OL', 'quantity': 1, 'website': 'tull tull'})
 
 
 if __name__ == '__main__':

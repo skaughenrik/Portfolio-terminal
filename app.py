@@ -11,12 +11,17 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-VERSION = '1.9'
+VERSION = '2.0'
 SCHEMA_VERSION = 3
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('PORTFOLIO_DATA', ROOT / 'data' / 'portfolio.json'))
 BACKUPS = DATA.parent / 'backups'
 PRICE_CACHE = DATA.parent / 'price_history.json'   # kan alltid bygges på nytt fra Yahoo; ikke produksjonsdata
+META_CACHE = DATA.parent / 'meta_cache.json'       # sektor, land og nettside (logo) fra Yahoo; cache, ikke produksjonsdata
+# Indeks for sammenligning: Oslo Børs hovedindeks. Første symbol Yahoo svarer på, brukes.
+BENCHMARK_SYMBOLS = [x for x in os.environ.get('PORTFOLIO_BENCHMARK', 'OSEBX.OL,^OSEAX,OBX.OL').split(',') if x]
+BENCHMARK_KEY = '__benchmark__'
+BENCHMARK_NAME = 'Oslo Børs'
 PORT = int(os.environ.get('PORTFOLIO_PORT', '8765'))
 LOCK = threading.RLock()
 REFRESH_LOCK = threading.Lock()
@@ -500,6 +505,9 @@ def snapshot(s, day=None):
 
 def state(s):
     r = rows(s)
+    meta = load_meta()
+    for x in r:
+        x['meta'] = holding_meta(x, meta)
     perf = performance(s, r)
     return {'version': VERSION, 'daily_date': today(), 'expected_date': prev_weekday(today()),
             'holdings': r, 'performance': perf, 'transactions': s.get('transactions', []),
@@ -550,6 +558,12 @@ def refresh(fetch=yahoo_quote, retry=True):
         errors += [f'{k}: {e}' for k, v, e in fxresults if e]
         resolved, tx_errors = resolve_pending(start) if fetch is yahoo_quote else ({}, [])
         errors += tx_errors
+        if fetch is yahoo_quote and meta_due(start, load_meta()):
+            meta = refresh_meta(start, load_meta())
+            META_CACHE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = META_CACHE.with_suffix('.tmp')
+            tmp.write_text(json.dumps(meta, ensure_ascii=False), encoding='utf-8')
+            tmp.replace(META_CACHE)
         if fetch is yahoo_quote and cache_stale(start, load_cache()):
             # Kurshistorikk for historisk porteføljeverdi: én gang per dag, eller når nye data trengs.
             save_cache(rebuild_cache(start))
@@ -587,6 +601,10 @@ def upsert_holding(s, b):
     h['asset_class'] = ac or ('Aksjer' if h['type'] == 'Aksje' else '')
     grp = b.get('group') if 'group' in b else (existing or {}).get('group')
     h['group'] = str(grp or '').strip()[:60]       # samler f.eks. flere andelsklasser av samme fond i én linje
+    web = b.get('website') if 'website' in b else (existing or {}).get('website')
+    h['website'] = domain_of(web)
+    if str(web or '').strip() and not h['website']:
+        raise ValueError('Ugyldig nettside. Skriv f.eks. example.com')
     isin = b.get('isin') if 'isin' in b else (existing or {}).get('isin')
     h['isin'] = str(isin or '').strip().upper()[:12]
     if h['mode'] == 'manual':
@@ -936,6 +954,8 @@ def history_needs(s):
             c = q.get('currency') or h['currency']
             if c != 'NOK':
                 fx[c] = min(start, fx.get(c, start))
+    if syms:
+        syms[BENCHMARK_KEY] = min(syms.values())    # indeksen hentes fra første kjøp
     return syms, fx
 
 def cache_stale(s, c, day=None):
@@ -944,6 +964,8 @@ def cache_stale(s, c, day=None):
         return True
     syms, fx = history_needs(s)
     have = lambda d, k, start: k in d and d[k].get('start', '9999') <= start
+    if any(e.startswith('Indeks:') for e in c.get('errors', [])):
+        syms.pop(BENCHMARK_KEY, None)    # indeksen feilet i dag: prøv igjen ved neste daglige oppbygging
     return not all(have(c['symbols'], k, v) for k, v in syms.items()) or not all(have(c['fx'], k, v) for k, v in fx.items())
 
 def rebuild_cache(s, series_fetch=None):
@@ -955,6 +977,15 @@ def rebuild_cache(s, series_fetch=None):
 
     def get(job):
         kind, key, start = job
+        if key == BENCHMARK_KEY:
+            err = None
+            for sym in BENCHMARK_SYMBOLS:
+                try:
+                    ccy, pts = series_fetch(sym, start)
+                    return job, {'currency': ccy, 'start': start, 'points': pts, 'symbol': sym}, None
+                except Exception as e:
+                    err = f'{sym}: {str(e)[:120]}'
+            return job, None, err
         try:
             ccy, pts = with_retry(lambda k: series_fetch(k, start), key if kind == 's' else f'{key}NOK=X', attempts=2)
             return job, {'currency': ccy, 'start': start, 'points': pts}, None
@@ -963,7 +994,7 @@ def rebuild_cache(s, series_fetch=None):
     with ThreadPoolExecutor(max_workers=4) as pool:
         for (kind, key, start), res, err in pool.map(get, jobs):
             if err:
-                c['errors'].append(f'{key}: {err}')
+                c['errors'].append(f'{"Indeks" if key == BENCHMARK_KEY else key}: {err}')
             else:
                 c['symbols' if kind == 's' else 'fx'][key] = res
     return c
@@ -1086,13 +1117,116 @@ def period_returns(points, day=None):
                     'estimated': any(p['estimated'] for p in points[max(i0, 0):])})
     return out
 
+def twr_index(points):
+    """Kumulativ tidsvektet vekstfaktor per punkt (samme dagsformel som period_returns).
+    Avkastning fra punkt i til j = idx[j] / idx[i] − 1. Brukes til sammenligning med indeks i grafen."""
+    out, g, v_prev = [], 1.0, 0.0
+    for p in points:
+        denom = v_prev + max(p['flow'], 0.0)
+        if denom > 0:
+            g *= 1 + (p['value'] - v_prev - p['flow']) / denom
+        out.append(g)
+        v_prev = p['value']
+    return out
+
+def benchmark_view(c, points, periods):
+    """Indeksens utvikling i de samme periodene som porteføljen: siste sluttkurs ≤ fra-dato til siste ≤ til-dato."""
+    b = (c or {}).get('symbols', {}).get(BENCHMARK_KEY)
+    if not b or not b.get('points') or not points:
+        return None
+    look = Lookup(b['points'])
+    lvl = lambda d: look.at(d)[0]
+    out = {'symbol': b.get('symbol'), 'name': BENCHMARK_NAME, 'periods': {}, 'levels': []}
+    for p in periods:
+        b0, b1 = lvl(p['from']), lvl(p['to'])
+        if b0 and b1:
+            out['periods'][p['period']] = (b1 / b0 - 1) * 100
+    out['levels'] = [None if lvl(p['date']) is None else round(lvl(p['date']), 2) for p in points]
+    return out
+
 def history_view(s, c=None, day=None, only=None):
     c = c if c is not None else load_cache()
     ser = portfolio_series(s, c, day, only)
     pts = ser['points']
-    return {'points': [{k: (round(v, 2) if isinstance(v, float) else v) for k, v in p.items()} for p in pts],
-            'periods': period_returns(pts, day), 'excluded': ser['excluded'], 'estimated_days': ser['estimated_days'],
+    periods = period_returns(pts, day)
+    idx = twr_index(pts)
+    return {'points': [{**{k: (round(v, 2) if isinstance(v, float) else v) for k, v in p.items()}, 'idx': round(g, 6)} for p, g in zip(pts, idx)],
+            'periods': periods, 'excluded': ser['excluded'], 'estimated_days': ser['estimated_days'],
+            'benchmark': None if only else benchmark_view(c, pts, periods),
             'built': c.get('built'), 'errors': c.get('errors', [])}
+
+# ---------------------------------------------------------------- sektor, land og logo (Yahoo-info)
+
+SECTORS_NO = {'Technology': 'Teknologi', 'Healthcare': 'Helse', 'Financial Services': 'Finans', 'Energy': 'Energi',
+              'Industrials': 'Industri', 'Consumer Cyclical': 'Forbruk (syklisk)', 'Consumer Defensive': 'Forbruk (defensiv)',
+              'Basic Materials': 'Råvarer', 'Communication Services': 'Kommunikasjon', 'Utilities': 'Forsyning',
+              'Real Estate': 'Eiendom'}
+COUNTRIES_NO = {'Norway': 'Norge', 'Sweden': 'Sverige', 'Denmark': 'Danmark', 'Finland': 'Finland', 'Iceland': 'Island',
+                'United States': 'USA', 'United Kingdom': 'Storbritannia', 'Germany': 'Tyskland', 'France': 'Frankrike',
+                'Netherlands': 'Nederland', 'Switzerland': 'Sveits', 'Belgium': 'Belgia', 'Ireland': 'Irland',
+                'Luxembourg': 'Luxembourg', 'Cyprus': 'Kypros', 'Bermuda': 'Bermuda', 'Canada': 'Canada', 'Japan': 'Japan',
+                'China': 'Kina', 'Spain': 'Spania', 'Italy': 'Italia', 'Austria': 'Østerrike', 'Poland': 'Polen'}
+META_MAX_AGE = 30       # dager før sektor/land/nettside hentes på nytt
+META_RETRY_AGE = 7      # dager før et mislykket oppslag prøves igjen
+
+def domain_of(url):
+    """'https://www.example.com/om' → 'example.com'. Tom streng hvis det ikke ser ut som et domene."""
+    url = str(url or '').strip().lower()
+    if not url:
+        return ''
+    host = urlparse(url if '//' in url else '//' + url).hostname or ''
+    host = host[4:] if host.startswith('www.') else host
+    return host if re.fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}', host) else ''
+
+def yahoo_meta(symbol):
+    import yfinance as yf
+    info = yf.Ticker(symbol).get_info() or {}
+    return {'domain': domain_of(info.get('website')), 'sector': SECTORS_NO.get(info.get('sector'), info.get('sector') or ''),
+            'industry': info.get('industry') or '', 'country': COUNTRIES_NO.get(info.get('country'), info.get('country') or '')}
+
+def load_meta():
+    if META_CACHE.exists():
+        try:
+            return json.loads(META_CACHE.read_text(encoding='utf-8'))
+        except ValueError:
+            pass
+    return {}
+
+def meta_due(s, meta, day=None):
+    """Yahoo-symboler som mangler info, eller har for gammel info."""
+    day = day or today()
+    due = []
+    for sym in sorted({h['symbol'] for h in s['holdings'] if h['mode'] == 'yahoo'}):
+        m = meta.get(sym)
+        age = days_between(m['fetched'], day) if m and m.get('fetched') else None
+        if age is None or age > (META_RETRY_AGE if m.get('error') else META_MAX_AGE):
+            due.append(sym)
+    return due
+
+def refresh_meta(s, meta, fetch=yahoo_meta, day=None):
+    """Oppdaterer meta for symbolene som trenger det. Feil lagres, så de ikke prøves på hver oppdatering."""
+    day = day or today()
+    meta = dict(meta)
+
+    def one(sym):
+        try:
+            return sym, {**fetch(sym), 'fetched': day}
+        except Exception as e:
+            return sym, {'error': str(e)[:120], 'fetched': day}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for sym, m in pool.map(one, meta_due(s, meta, day)):
+            if m.get('error') and sym in meta and not meta[sym].get('error'):
+                meta[sym] = {**meta[sym], 'fetched': day}     # behold gammel info hvis nytt oppslag feiler
+            else:
+                meta[sym] = m
+    return meta
+
+def holding_meta(h, meta):
+    """Info for visning: Yahoo-info, men nettside satt på beholdningen går foran (for logo)."""
+    m = {k: v for k, v in (meta.get(h['symbol']) or {}).items() if k in ('domain', 'sector', 'industry', 'country')} if h['mode'] == 'yahoo' else {}
+    if h.get('website'):
+        m['domain'] = h['website']
+    return m
 
 
 # ---------------------------------------------------------------- HTTP

@@ -56,7 +56,9 @@ jobs:
         if: steps.ready.outputs.ok == 'true'
         uses: actions/cache/restore@v4
         with:
-          path: work/price_history.json
+          path: |
+            work/price_history.json
+            work/meta_cache.json
           key: price-${{ github.run_id }}
           restore-keys: price-
       - name: Hent kurser og bygg siden
@@ -69,7 +71,9 @@ jobs:
         if: steps.ready.outputs.ok == 'true' && hashFiles('work/price_history.json') != ''
         uses: actions/cache/save@v4
         with:
-          path: work/price_history.json
+          path: |
+            work/price_history.json
+            work/meta_cache.json
           key: price-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-pages-artifact@v4
         if: steps.ready.outputs.ok == 'true'
