@@ -509,7 +509,7 @@ def state(s):
     for x in r:
         x['meta'] = holding_meta(x, meta)
     perf = performance(s, r)
-    return {'version': VERSION, 'daily_date': today(), 'expected_date': prev_weekday(today()),
+    return {'version': VERSION, 'dividends': dividend_summary(s, r), 'daily_date': today(), 'expected_date': prev_weekday(today()),
             'holdings': r, 'performance': perf, 'transactions': s.get('transactions', []),
             'reconstructed': history_view(s),
             'history': s['history'], 'last_refresh': s['last_refresh'],
@@ -1425,8 +1425,19 @@ def domain_of(url):
 def yahoo_meta(symbol):
     import yfinance as yf
     info = yf.Ticker(symbol).get_info() or {}
+    return meta_from_info(info)
+
+def meta_from_info(info):
+    """Yahoo `info` → det appen bruker. Utbytte per aksje (årlig, fremover) i hovedvaluta; datoer som ISO."""
+    ccy, factor = info.get('currency') or '', 1
+    if ccy in MINOR_UNITS:
+        ccy, factor = MINOR_UNITS[ccy]
+    iso = lambda ts: datetime.fromtimestamp(ts, TZ).date().isoformat() if isinstance(ts, (int, float)) and ts > 0 else None
+    rate = info.get('dividendRate')
     return {'domain': domain_of(info.get('website')), 'sector': SECTORS_NO.get(info.get('sector'), info.get('sector') or ''),
-            'industry': info.get('industry') or '', 'country': COUNTRIES_NO.get(info.get('country'), info.get('country') or '')}
+            'industry': info.get('industry') or '', 'country': COUNTRIES_NO.get(info.get('country'), info.get('country') or ''),
+            'div_rate': rate * factor if isinstance(rate, (int, float)) and rate > 0 else None, 'div_ccy': ccy.upper() or None,
+            'ex_date': iso(info.get('exDividendDate')), 'pay_date': iso(info.get('dividendDate'))}
 
 def load_meta():
     if META_CACHE.exists():
@@ -1465,9 +1476,48 @@ def refresh_meta(s, meta, fetch=yahoo_meta, day=None):
                 meta[sym] = m
     return meta
 
+META_KEYS = ('domain', 'sector', 'industry', 'country', 'div_rate', 'div_ccy', 'ex_date', 'pay_date', 'fetched')
+
+def dividend_summary(s, r, day=None):
+    """Utbytte: mottatt (fra transaksjonene, netto NOK) og forventet (Yahoo, estimat).
+
+    Mottatt per år og måned = Σ amount_nok. Siste 12 mnd = utbetalinger med dato > dag − 365.
+    Forventet neste 12 mnd per beholdning = antall × årlig utbytte per aksje (Yahoo `dividendRate`) × dagens valutakurs.
+    Det er et brutto estimat før kildeskatt. Direkteavkastning = forventet / markedsverdi for beholdningene med estimat."""
+    day = day or today()
+    hold = {h['id']: h for h in s['holdings']}
+    divs = [t for t in s.get('transactions', []) if t['type'] == 'dividend' and t['holding_id'] in hold]
+    by_year, by_month = {}, {}
+    for t in divs:
+        by_year[t['date'][:4]] = by_year.get(t['date'][:4], 0.0) + t['amount_nok']
+        by_month[t['date'][:7]] = by_month.get(t['date'][:7], 0.0) + t['amount_nok']
+    cut = (date.fromisoformat(day) - timedelta(days=365)).isoformat()
+    ttm = sum(t['amount_nok'] for t in divs if cut < t['date'] <= day)
+    forecast, upcoming = [], []
+    for x in r:
+        m = x.get('meta') or {}
+        if m.get('div_rate') and x.get('value') is not None:
+            # Utbyttet må være i samme valuta som kursen for å kunne bruke beholdningens valutakurs.
+            if m.get('div_ccy') and m['div_ccy'] != x['currency']:
+                continue
+            annual = x['quantity'] * m['div_rate'] * x['rate']
+            forecast.append({'id': x['id'], 'per_share': m['div_rate'], 'currency': x['currency'], 'annual_nok': annual,
+                             'yield': m['div_rate'] / x['price'] * 100 if x.get('price') else None,
+                             'yield_on_cost': annual / x['perf']['cost'] * 100 if (x.get('perf') or {}).get('cost') else None})
+        if m.get('ex_date') and m['ex_date'] >= day:
+            upcoming.append({'id': x['id'], 'ex_date': m['ex_date'], 'pay_date': m.get('pay_date'),
+                             'est_nok': x['quantity'] * m['div_rate'] * x['rate'] if m.get('div_rate') and x.get('rate') else None})
+    fsum = sum(f['annual_nok'] for f in forecast)
+    val = {x['id']: x['value'] for x in r}
+    fval = sum(val[f['id']] for f in forecast)
+    return {'by_year': by_year, 'by_month': by_month, 'ttm': ttm, 'this_year': by_year.get(day[:4], 0.0), 'count': len(divs),
+            'forecast': sorted(forecast, key=lambda f: -f['annual_nok']), 'forecast_total': fsum,
+            'forward_yield': fsum / fval * 100 if fval else None, 'covered_value': fval,
+            'upcoming': sorted(upcoming, key=lambda u: u['ex_date'])}
+
 def holding_meta(h, meta):
     """Info for visning: Yahoo-info, men nettside satt på beholdningen går foran (for logo)."""
-    m = {k: v for k, v in (meta.get(h['symbol']) or {}).items() if k in ('domain', 'sector', 'industry', 'country')} if h['mode'] == 'yahoo' else {}
+    m = {k: v for k, v in (meta.get(h['symbol']) or {}).items() if k in META_KEYS} if h['mode'] == 'yahoo' else {}
     if h.get('website'):
         m['domain'] = h['website']
     return m

@@ -586,6 +586,48 @@ class Import(unittest.TestCase):
             app.import_preview(self.s, 'a,b,c\n1,2,3'.encode())
 
 
+class DividendSummary(unittest.TestCase):
+    def test_summary(self):
+        s = state([holding('a', 'A.OL', 100), holding('b', 'B.DE', 10, 'EUR'), holding('c', 'C.OL', 5)],
+                  {'A.OL': quote('NOK', [('2026-12-03', 200), ('2026-12-04', 200)]), 'B.DE': quote('EUR', [('2026-12-03', 50), ('2026-12-04', 50)]),
+                   'C.OL': quote('NOK', [('2026-12-03', 10), ('2026-12-04', 10)])},
+                  fx={'EUR': EURNOK})
+        T = lambda **kw: app.save_transaction(s, kw)
+        T(holding_id='a', type='buy', date='2024-01-02', quantity=100, price=160)
+        T(holding_id='a', type='dividend', date='2025-05-10', amount_nok=500)
+        T(holding_id='a', type='dividend', date='2026-05-10', amount_nok=700)
+        T(holding_id='a', type='dividend', date='2026-11-10', amount_nok=300)
+        r = app.rows(s, DAY)
+        meta = {'A.OL': {'div_rate': 12.0, 'div_ccy': 'NOK', 'ex_date': '2026-12-10', 'pay_date': '2026-12-20'},
+                'B.DE': {'div_rate': 2.0, 'div_ccy': 'EUR', 'ex_date': '2026-11-01'},
+                'C.OL': {'div_rate': 1.0, 'div_ccy': 'USD'}}           # annen valuta enn kursen: utelates
+        for x in r:
+            x['meta'] = app.holding_meta(x, meta)
+        app.performance(s, r, DAY)
+        d = app.dividend_summary(s, r, DAY)
+        self.assertEqual(d['by_year'], {'2025': 500, '2026': 1000})
+        self.assertEqual(d['by_month']['2026-11'], 300)
+        self.assertEqual(d['ttm'], 1000)                                  # 10.05.2026 og 10.11.2026 (> 04.12.2025)
+        f = {x['id']: x for x in d['forecast']}
+        self.assertAlmostEqual(f['a']['annual_nok'], 1200)                # 100 × 12 × 1
+        self.assertAlmostEqual(f['b']['annual_nok'], 10 * 2 * 11.7)       # 234
+        self.assertNotIn('c', f)
+        self.assertAlmostEqual(f['a']['yield'], 6.0)                      # 12 / 200
+        self.assertAlmostEqual(f['a']['yield_on_cost'], 1200 / 16000 * 100)
+        self.assertAlmostEqual(d['forecast_total'], 1434)
+        self.assertAlmostEqual(d['forward_yield'], 1434 / (20000 + 10 * 50 * 11.7) * 100)
+        self.assertEqual([u['id'] for u in d['upcoming']], ['a'])          # ex-dato 01.11 er passert
+        self.assertAlmostEqual(d['upcoming'][0]['est_nok'], 1200)
+
+    def test_meta_from_info(self):
+        m = app.meta_from_info({'website': 'https://www.x.co.uk', 'sector': 'Energy', 'country': 'United Kingdom',
+                                'currency': 'GBp', 'dividendRate': 25.0, 'exDividendDate': 1767225600})
+        self.assertEqual((m['domain'], m['sector'], m['country'], m['div_ccy']), ('x.co.uk', 'Energi', 'Storbritannia', 'GBP'))
+        self.assertAlmostEqual(m['div_rate'], 0.25)                        # pence → pund
+        self.assertEqual(m['ex_date'], '2026-01-01')
+        self.assertIsNone(app.meta_from_info({})['div_rate'])
+
+
 class Meta(unittest.TestCase):
     def test_domain_of(self):
         self.assertEqual(app.domain_of('https://www.example.com/om-oss'), 'example.com')
@@ -614,7 +656,7 @@ class Meta(unittest.TestCase):
     def test_holding_meta_and_website(self):
         meta = {'A.OL': {'domain': 'yahoo-side.no', 'sector': 'Finans', 'country': 'Norge', 'fetched': DAY}}
         h = holding('a', 'A.OL', 1)
-        self.assertEqual(app.holding_meta(h, meta), {'domain': 'yahoo-side.no', 'sector': 'Finans', 'country': 'Norge'})
+        self.assertEqual(app.holding_meta(h, meta), {'domain': 'yahoo-side.no', 'sector': 'Finans', 'country': 'Norge', 'fetched': DAY})
         self.assertEqual(app.holding_meta({**h, 'website': 'egen.no'}, meta)['domain'], 'egen.no')
         s = state([], {})
         x = app.upsert_holding(s, {'name': 'X', 'symbol': 'X.OL', 'quantity': 1, 'website': 'https://www.x-firma.no/'})

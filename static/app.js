@@ -203,11 +203,12 @@ function render() {
     $('chartSub').textContent = account ? `Observerte verdier for ${account} · inkluderer kjøp/salg` : 'Observerte verdier · NOK';
     $('chartFoot').textContent = 'Én verdi per kursoppdatering. Registrer kjøp for å se historikk og avkastning per periode.';
   }
-  for (const v of ['oversikt', 'analyse', 'transaksjoner']) $('view-' + v).hidden = v !== tab;
+  for (const v of ['oversikt', 'analyse', 'utbytte', 'transaksjoner']) $('view-' + v).hidden = v !== tab;
   for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === tab);
   drawAllocation(priced, total);
   renderAnalysis(priced, total);
   renderTxAll();
+  renderDividends();
 }
 
 // Periodevalg (chips) + oppsummering + graf for en serie med perioder.
@@ -380,6 +381,32 @@ const txAmount = t => txPending(t) ? null : t.type === 'dividend' ? t.amount_nok
 const txPriceCell = t => txPending(t) ? '<span class="warntext">venter på Yahoo</span>' : t.type === 'bonus' ? 'gratis'
   : t.price_source === 'Yahoo sluttkurs' ? `<span title="Yahoo sluttkurs ${esc(t.price_date)}">${nf(t.price, 2)} ${esc(t.currency)}*</span>`
   : t.price ? nf(t.price, t.type === 'dividend' ? 4 : 2) + ' ' + esc(t.currency) + (t.type === 'dividend' ? '/aksje' : '') : '—';
+
+// Utbytte-fanen: mottatt fra transaksjonene, forventet og kommende fra Yahoo (estimat, merket).
+let divYear = null;
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'mai', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'des'];
+function renderDividends() {
+  const D = data.dividends; if (!D) { $('divKpis').innerHTML = ''; return; }
+  const byId = Object.fromEntries(data.holdings.map(h => [h.id, h])), year = data.daily_date.slice(0, 4);
+  const kpi = (l, v, sub, cls = '') => `<section class="card kpi"><label>${l}</label><div class="val ${cls}">${v}</div><small>${sub}</small></section>`;
+  $('divKpis').innerHTML = kpi('Mottatt siste 12 mnd', nf(D.ttm) + ' kr', `${D.count} utbetalinger registrert totalt`, D.ttm ? 'pos' : '')
+    + kpi(`Mottatt i ${year}`, nf(D.this_year) + ' kr', 'netto etter kildeskatt')
+    + kpi('Forventet neste 12 mnd', D.forecast.length ? '≈ ' + nf(D.forecast_total) + ' kr' : '—', D.forecast.length ? `estimat, brutto · ${D.forecast.length} av ${data.holdings.length} beholdninger` : 'ingen utbyttedata fra Yahoo ennå')
+    + kpi('Direkteavkastning', D.forward_yield == null ? '—' : nf(D.forward_yield, 2) + ' %', D.forward_yield == null ? '' : `forventet / verdi for ${nf(D.covered_value)} kr`);
+  const years = Object.keys(D.by_year).sort();
+  if (!divYear || !(divYear === 'alle' || D.by_year[divYear] != null)) divYear = 'alle';
+  $('divYears').innerHTML = years.length ? [['alle', 'År'], ...years.slice(-4).map(y => [y, y])].map(([k, l]) => `<button type="button" data-y="${k}" class="${divYear === k ? 'on' : ''}">${l}</button>`).join('') : '';
+  const bars = divYear === 'alle' ? years.map(y => ({k: y, label: y, v: D.by_year[y], click: y}))
+    : MONTHS.map((m, i) => { const k = `${divYear}-${String(i + 1).padStart(2, '0')}`; return {k, label: m, v: D.by_month[k] || 0}; });
+  const mx = Math.max(1, ...bars.map(b => b.v));
+  $('divBarsSub').textContent = divYear === 'alle' ? 'Netto i kr per år. Klikk et år for måneder.' : `Netto i kr per måned i ${divYear} · sum ${nf(D.by_year[divYear] || 0)} kr`;
+  $('divBars').innerHTML = bars.length ? `<div class="vbars">${bars.map(b => `<div class="vbar ${b.click ? 'click' : ''}" ${b.click ? `data-y="${b.click}"` : ''} title="${b.label}: ${nf(b.v)} kr"><span class="vv">${b.v ? compact(b.v) : ''}</span><div class="vb"><i style="height:${b.v / mx * 100}%"></i></div><span class="vl">${b.label}</span></div>`).join('')}</div>`
+    : '<p class="muted" style="padding:0 20px 20px">Ingen utbytte registrert. Bruk «Foreslå utbytte fra Yahoo» i aksjevisningen eller importer fra megleren.</p>';
+  $('divUpcoming').innerHTML = D.upcoming.map(u => { const h = byId[u.id]; return `<div class="urow" data-open="${esc(u.id)}"><div class="inst">${avatar(h, 'sm')}<div><strong>${esc(h.name)}</strong><small>ex-dato ${fmtDate(u.ex_date)}${u.pay_date && u.pay_date >= u.ex_date ? ' · utbetales ' + fmtDate(u.pay_date) : ''}</small></div></div><b title="Årlig utbytte fra Yahoo × antall. Selskaper som betaler flere ganger i året, deler dette på utbetalingene.">${u.est_nok == null ? '—' : 'årlig ≈ ' + nf(u.est_nok) + ' kr'}</b></div>`; }).join('')
+    || '<p class="muted" style="padding:0 20px 20px">Ingen kjente ex-datoer fremover.</p>';
+  $('divFc').innerHTML = D.forecast.map(f => { const h = byId[f.id]; return `<tr data-open="${esc(f.id)}"><td><div class="inst">${avatar(h, 'sm')}<div><strong>${esc(h.name)}</strong><small>${esc(h.symbol)}</small></div></div></td><td>${nf(f.per_share, 2)} ${esc(f.currency)}</td><td>${f.yield == null ? '—' : nf(f.yield, 2) + ' %'}</td><td>${f.yield_on_cost == null ? '—' : nf(f.yield_on_cost, 2) + ' %'}</td><td><strong>${nf(f.annual_nok)}</strong></td><td>${D.forecast_total ? nf(f.annual_nok / D.forecast_total * 100, 1) + ' %' : '—'}</td></tr>`; }).join('')
+    || '<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">Ingen utbyttedata fra Yahoo ennå. Hentes ved neste kursoppdatering.</td></tr>';
+}
 
 // Samlet transaksjonsliste (fanen Transaksjoner). Klikk åpner aksjevisningen.
 function renderTxAll() {
@@ -618,6 +645,9 @@ $('heatmap').onclick = e => { const c = e.target.closest('[data-open]'); if (c) 
 $('txAll').onclick = e => { const r = e.target.closest('[data-open]'); if (r) openDetail(r.dataset.open); };
 $('txFilter').onclick = e => { const b = e.target.closest('[data-f]'); if (b) { txFilter = b.dataset.f; renderTxAll(); } };
 $('txSearch').oninput = renderTxAll;
+$('divYears').onclick = e => { const b = e.target.closest('[data-y]'); if (b) { divYear = b.dataset.y; renderDividends(); } };
+$('divBars').onclick = e => { const b = e.target.closest('[data-y]'); if (b) { divYear = b.dataset.y; renderDividends(); } };
+for (const id of ['divUpcoming', 'divFc']) $(id).onclick = e => { const r = e.target.closest('[data-open]'); if (r) openDetail(r.dataset.open); };
 let resizeT; window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(render, 150); });
 $('chips').onclick = e => { if (e.target.closest('[data-cmp]')) { compare = !compare; render(); return; } const c = e.target.closest('[data-p]'); if (c) { period = c.dataset.p; render(); } };
 $('dChips').onclick = e => { const c = e.target.closest('[data-p]'); if (c) { dPeriod = c.dataset.p; renderDetail(); } };
