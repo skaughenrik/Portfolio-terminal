@@ -67,14 +67,13 @@ def gh(method, path, token, body=None):
                      f'Read and write. Slett data/{TOKEN_FILE} og kjør på nytt for å legge inn en ny.\n{msg}')
         sys.exit(f'GitHub svarte {e.code}: {msg}')
 
-def set_password_secret(token, password):
+def set_secret(token, name, value):
     from nacl import encoding, public
     k = gh('GET', '/actions/secrets/public-key', token)
     if not k:
         sys.exit('Fant ikke repoets nøkkel for secrets. Har tokenen Secrets: Read and write?')
-    sealed = public.SealedBox(public.PublicKey(k['key'].encode(), encoding.Base64Encoder())).encrypt(password.encode())
-    gh('PUT', '/actions/secrets/PORTFOLIO_PASSWORD', token,
-       {'encrypted_value': base64.b64encode(sealed).decode(), 'key_id': k['key_id']})
+    sealed = public.SealedBox(public.PublicKey(k['key'].encode(), encoding.Base64Encoder())).encrypt(value.encode())
+    gh('PUT', f'/actions/secrets/{name}', token, {'encrypted_value': base64.b64encode(sealed).decode(), 'key_id': k['key_id']})
 
 def upload(token, src, dest, password, message):
     box = crypto.encrypt(src.read_bytes(), password)
@@ -89,9 +88,20 @@ def main():
     token = secret(TOKEN_FILE, 'Lim inn GitHub-token (vises ikke): ', 20)
     flag = DATA / SECRET_SET
     if not flag.exists():
-        set_password_secret(token, password)
+        set_secret(token, 'PORTFOLIO_PASSWORD', password)
         write_private(flag, 'PORTFOLIO_PASSWORD satt i GitHub. Slett denne filen hvis passordet endres.\n')
         print('Passordet er lagret som secret i GitHub.')
+    flag2 = DATA / 'mobil-oppdater-satt.txt'
+    if not flag2.exists():
+        # «Oppdater kurser nå» på mobil/PC trenger en egen token som BARE kan starte oppdateringen (Actions).
+        print('\nFor knappen «Oppdater kurser nå» trengs en egen, begrenset token (kun Actions). Lag den her:')
+        print(f'  https://github.com/settings/personal-access-tokens/new?name=portefolje-oppdater&target_name={REPO.split("/")[0]}&expires_in=365&actions=write')
+        print(f'  Velg «Only select repositories» → {REPO.split("/")[1]}, trykk Generate token og kopier den.')
+        t2 = getpass.getpass('Lim inn oppdaterings-token (vises ikke, Enter for å hoppe over): ').strip()
+        if t2:
+            set_secret(token, 'PORTFOLIO_DISPATCH_TOKEN', t2)
+            write_private(flag2, 'PORTFOLIO_DISPATCH_TOKEN satt i GitHub. Slett denne filen for å bytte token.\n')
+            print('Oppdater-knappen på mobil og PC er aktivert.')
     cache = DATA / 'price_history.json'
     if cache.exists():   # gir GitHub en ferdig kurshistorikk, så første bygging slipper å hente alt fra Yahoo
         upload(token, cache, 'vault/price_history.json.enc', password, 'Oppdater kryptert kurshistorikk')

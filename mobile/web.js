@@ -57,6 +57,11 @@
     setTimeout(webBar, 0);
   }
 
+  // Start kursoppdatering (workflow_dispatch med token som kun har Actions-tilgang)
+  const start = async (api, repo, h) => {
+    const r = await realFetch(`${api}/workflows/mobil.yml/dispatches`, {method: 'POST', headers: h, body: JSON.stringify({ref: 'main'})});
+    if (r.status !== 204) throw new Error(r.status === 401 || r.status === 403 || r.status === 404 ? 'Oppdaterings-tokenen mangler tilgang eller er utløpt' : 'GitHub svarte ' + r.status);
+  };
   // «Oppdater kurser»: starter GitHub-jobben, venter til den er ferdig og laster siden på nytt.
   async function refreshNow(e) {
     e.preventDefault(); e.stopImmediatePropagation();
@@ -68,8 +73,7 @@
     btn.disabled = true;
     try {
       say('STARTER');
-      const r = await realFetch(`${api}/workflows/mobil.yml/dispatches`, {method: 'POST', headers: h, body: JSON.stringify({ref: 'main'})});
-      if (r.status !== 204) throw new Error(r.status === 401 || r.status === 403 || r.status === 404 ? 'TOKEN MANGLER TILGANG' : 'GITHUB ' + r.status);
+      await start(api, P.repo, h);
       for (let i = 0; i < 60; i++) {
         await new Promise(ok => setTimeout(ok, 6000));
         say(`HENTER KURSER ${Math.round((Date.now() - t0 - 30000) / 1000)} S`);
