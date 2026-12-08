@@ -32,4 +32,4 @@ jobs:
                   b = t.history(period='5d', interval='60m', auto_adjust=False)
                   print(f'fond {i}: dag {d} | marked {str(w)[:16]} {m.get("instrumentType")} {m.get("exchangeName")} | time {sorted({x.date().isoformat() for x in b.index})[-2:] if not b.empty else "tom"}')
               except Exception as e:
-                  print(f'fond {i}: feil {type(e).__name__}')
+                  import traceback; print(f'fond {i}: feil {type(e).__name__} {str(e)[:80]}', traceback.format_exc().splitlines()[-3][:120])
