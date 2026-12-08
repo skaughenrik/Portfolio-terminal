@@ -1,0 +1,29 @@
+# Midlertidig: undersøker hvorfor Yahoo mangler siste handelsdag fra GitHub (kun offentlige tickere).
+name: Yahoo-feilsøk
+on:
+  push:
+    paths: ['.github/workflows/yahoo-debug.yml']
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q yfinance==1.8.0
+      - shell: python
+        run: |
+          import datetime as dt, yfinance as yf
+          yf.config.debug.hide_exceptions = False
+          today = dt.date.today()
+          for sym in ['EQNR.OL', 'DNB.OL', 'NOVO-B.CO']:
+              t = yf.Ticker(sym)
+              a = t.history(period='1mo', interval='1d', auto_adjust=False, actions=True, timeout=12)
+              b = t.history(start=(today - dt.timedelta(days=35)).isoformat(), end=(today + dt.timedelta(days=1)).isoformat(), interval='1d', auto_adjust=False, actions=True, timeout=12)
+              c = t.history(period='5d', interval='1d', auto_adjust=False, timeout=12)
+              print(sym, 'period=1mo:', [(i.date().isoformat(), round(float(x), 2)) for i, x in a['Close'].tail(3).items()])
+              print(sym, 'start/end :', [(i.date().isoformat(), round(float(x), 2)) for i, x in b['Close'].tail(3).items()])
+              print(sym, 'period=5d :', [(i.date().isoformat(), round(float(x), 2)) for i, x in c['Close'].tail(3).items()])
+              fi = t.fast_info
+              print(sym, 'fast_info last/prev:', fi.get('lastPrice'), fi.get('previousClose'))
