@@ -377,37 +377,44 @@ def rows(s, day=None):
             if f'{c}NOK=X' in failed:
                 flags.append('fx_fetch_failed')
 
-        # Endring i lokal valuta mellom de to siste handelsdagene.
-        change = (p / prev['price'] - 1) * 100 if prev and p else None
-
-        # Daglig P&L i NOK for siste handelsdag, med FX på samme datoer.
+        # «I dag» måles fra midnatt (Oslo-tid): referansen er siste sluttkurs og valutakurs datert før i dag.
+        # Før børsen åpner er kursendringen derfor 0, og bare valutaendring siden midnatt slår ut.
         # Total = priseffekt + valutaeffekt:
         #   pris   = antall × (kurs₁ − kurs₀) × FX₀
         #   valuta = antall × kurs₁ × (FX₁ − FX₀)
+        # der kurs₀/FX₀ = siste før i dag, kurs₁ = dagens kurs (eller kurs₀ hvis ingen handel i dag), FX₁ = siste FX.
+        midnight = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+        ref = point_on(q, midnight) if q else None
+        traded = bool(q and ref and q['date'] == day)
+        p1 = p if traded else (ref['price'] if ref else None)
+        change = (p1 / ref['price'] - 1) * 100 if ref and p1 else None
+
         daily = {'daily_base': None, 'daily_pnl': None, 'daily_price': None, 'daily_fx': None,
-                 'daily_pct': None, 'daily_date': None, 'daily_fx_estimate': False,
-                 'daily_quantity': None, 'dividend_nok': None}
-        if q and prev and prev['date'] < q['date'] <= day:
+                 'daily_pct': None, 'daily_date': None, 'daily_ref_date': None, 'daily_traded': traded,
+                 'daily_fx_estimate': False, 'daily_quantity': None, 'dividend_nok': None}
+        if ref and p1:
             if c == 'NOK':
-                f0 = {'date': prev['date'], 'price': 1}; f1 = {'date': q['date'], 'price': 1}
+                f0 = f1 = {'date': day, 'price': 1}
             else:
-                f0, f1 = point_on(fxq, prev['date']), point_on(fxq, q['date'])
+                f0 = point_on(fxq, midnight)
+                f1 = {'date': fxq['date'], 'price': fxq['price']} if fxq and fxq['date'] == day else f0
             if f0 and f1:
                 qty = h['quantity']
                 qc = h.get('qty_change')
-                if qc and qc['date'] >= q['date']:
-                    # Antallet er endret etter forrige sluttkurs: P&L gjelder kun det som var eid.
+                if qc and qc['date'] >= day:
+                    # Antallet er endret i dag: P&L gjelder kun det som var eid ved midnatt.
                     qty = qc['start_quantity']
                     flags.append('quantity_changed')
-                base = qty * prev['price'] * f0['price']
-                pnl = qty * p * f1['price'] - base
+                base = qty * ref['price'] * f0['price']
+                pnl = qty * p1 * f1['price'] - base
                 daily.update(daily_base=base, daily_pnl=pnl,
-                             daily_price=qty * (p - prev['price']) * f0['price'],
-                             daily_fx=qty * p * (f1['price'] - f0['price']),
+                             daily_price=qty * (p1 - ref['price']) * f0['price'],
+                             daily_fx=qty * p1 * (f1['price'] - f0['price']),
                              daily_pct=pnl / base * 100 if base else None,
-                             daily_date=q['date'], daily_quantity=qty,
-                             daily_fx_estimate=c != 'NOK' and (f0['date'] != prev['date'] or f1['date'] != q['date']))
-                divs = [d for d in q.get('dividends', []) if prev['date'] < d['date'] <= q['date']]
+                             daily_date=day, daily_ref_date=ref['date'], daily_quantity=qty,
+                             # FX₀ eldre enn referansekursen, eller kurs handlet i dag uten dagens FX
+                             daily_fx_estimate=c != 'NOK' and (f0['date'] < ref['date'] or (traded and f1['date'] != day)))
+                divs = [d for d in q.get('dividends', []) if ref['date'] < d['date'] <= day] if traded else []
                 if divs:
                     daily['dividend_nok'] = qty * sum(d['amount'] for d in divs) * f1['price']
                     flags.append('ex_dividend')

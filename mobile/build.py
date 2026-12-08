@@ -35,7 +35,7 @@ def snapshot(app, st, s, details=None):
         H.append({'id': h['id'], 'name': h['name'], 'type': h['type'], 'ac': h.get('asset_class') or ('Aksjer' if h['type'] == 'Aksje' else ''),
                   'group': h.get('group') or '', 'symbol': h.get('symbol') or '', 'ccy': h['currency'], 'qty': h['quantity'],
                   'price': h.get('price'), 'date': h.get('date'), 'change': h.get('change'), 'daily': h.get('daily_pnl'),
-                  'dprice': h.get('daily_price'), 'dfx': h.get('daily_fx'), 'base': h.get('daily_base'), 'ddate': h.get('daily_date'),
+                  'dprice': h.get('daily_price'), 'dfx': h.get('daily_fx'), 'base': h.get('daily_base'), 'ddate': h.get('daily_date'), 'traded': h.get('daily_traded'),
                   'value': h.get('value'), 'status': h.get('status'),
                   'gain': p.get('total_return'), 'gain_pct': p.get('total_return_pct'), 'irr': p.get('irr'), 'div': p.get('dividends'),
                   'cost': p.get('cost'), 'unreal': p.get('unrealized'), 'pg': p.get('price_gain'), 'fg': p.get('fx_gain'), 'real': p.get('realized'),

@@ -111,7 +111,10 @@ class Staleness(unittest.TestCase):
     def test_yesterday_close_is_fresh(self):
         r = row(state([holding('s', 'S.OL', 10)], {'S.OL': quote('NOK', [('2026-12-02', 50), ('2026-12-03', 55)])}), 's')
         self.assertEqual(r['status'], 'fresh')
-        self.assertEqual(r['daily_date'], '2026-12-03')
+        # ingen handel i dag ennå: «i dag» = 0 fra midnatt, med gårsdagens sluttkurs som referanse
+        self.assertEqual((r['daily_date'], r['daily_ref_date'], r['daily_traded']), ('2026-12-04', '2026-12-03', False))
+        self.assertAlmostEqual(r['daily_pnl'], 0)
+        self.assertAlmostEqual(r['change'], 0)
 
     def test_manual_age(self):
         h = {**holding('m', '', 10), 'mode': 'manual', 'manual_price': 100.0, 'manual_date': '2026-11-01'}
@@ -616,3 +619,37 @@ class FillFromMeta(unittest.TestCase):
         self.assertIs(app.fill_from_meta(q2, self.meta(105, None)), q2)
         future = app.datetime(2026, 12, 7, 10, 0, tzinfo=app.TZ).timestamp()
         self.assertIs(app.fill_from_meta(q2, self.meta(105, future)), q2)
+
+
+class MidnightCutoff(unittest.TestCase):
+    """«I dag» fra midnatt: før børsen åpner er kursendringen 0, bare valuta siden midnatt slår ut."""
+    def test_morning_before_open_only_fx(self):
+        # fredag morgen: siste aksjekurs torsdag 10 EUR; EURNOK 11,5 torsdag, 11,7 nå (fredag)
+        s = state([holding('e', 'E.HE', 100, 'EUR')], {'E.HE': quote('EUR', [('2026-12-02', 9), ('2026-12-03', 10)])}, {'EUR': EURNOK})
+        r = row(s, 'e')
+        self.assertAlmostEqual(r['daily_price'], 0)
+        self.assertAlmostEqual(r['daily_fx'], 200)          # 100 × 10 × (11,7 − 11,5)
+        self.assertAlmostEqual(r['daily_pnl'], 200)
+        self.assertAlmostEqual(r['change'], 0)              # lokal valuta uendret
+        self.assertEqual(r['daily_date'], DAY)
+
+    def test_weekend_is_zero(self):
+        # lørdag: alt fra fredag og tidligere er referanse, ingenting endres
+        s = state([holding('e', 'E.HE', 100, 'EUR'), holding('a', 'A.OL', 10)],
+                  {'E.HE': quote('EUR', [('2026-12-03', 10), ('2026-12-04', 11)]), 'A.OL': quote('NOK', [('2026-12-03', 100), ('2026-12-04', 95)])},
+                  {'EUR': EURNOK})
+        for r in app.rows(s, '2026-12-05'):
+            self.assertAlmostEqual(r['daily_pnl'], 0)
+            self.assertEqual(r['daily_ref_date'], '2026-12-04')
+
+    def test_fund_nav_from_yesterday_not_today(self):
+        # fondskurs for torsdag publisert fredag morgen: hører til torsdag, ikke «i dag»
+        r = row(state([holding('f', 'F.IR', 10)], {'F.IR': quote('NOK', [('2026-12-02', 100), ('2026-12-03', 103)])}), 'f')
+        self.assertAlmostEqual(r['daily_pnl'], 0)
+        self.assertFalse(r['daily_traded'])
+
+    def test_quantity_bought_today_not_pnl(self):
+        h = holding('a', 'A.OL', 30, qty_change={'date': DAY, 'start_quantity': 10})
+        r = row(state([h], {'A.OL': quote('NOK', [('2026-12-03', 100)])}), 'a')
+        self.assertAlmostEqual(r['daily_pnl'], 0)
+        self.assertEqual(r['daily_quantity'], 10)

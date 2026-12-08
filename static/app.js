@@ -84,12 +84,12 @@ function render() {
     const rows = eligible.filter(h => h.daily_date === date);
     return {list, rows, date, value: sum(list.filter(h => h.value != null), h => h.value), base: sum(rows, h => h.daily_base), pnl: sum(rows, h => h.daily_pnl),
       price: sum(rows, h => h.daily_price), fx: sum(rows, h => h.daily_fx), div: sum(rows, h => h.dividend_nok || 0),
-      est: rows.some(h => h.daily_fx_estimate), qty: rows.some(h => (h.flags || []).includes('quantity_changed')),
+      traded: rows.filter(h => h.daily_traded).length, est: rows.some(h => h.daily_fx_estimate), qty: rows.some(h => (h.flags || []).includes('quantity_changed')),
       manual: list.filter(h => h.mode === 'manual').length};
   };
   const dayHtml = (id, st) => {
     $(id).innerHTML = st.base > 0
-      ? `<span class="${tone(st.pnl)}">${signed(st.pnl)} kr</span> <span class="${tone(st.pnl)}">${signed(st.pnl / st.base * 100, 2)} %</span><small>${st.date === today ? 'i dag' : 'siste kursdag ' + fmtDate(st.date)}${st.rows.length < st.list.length ? ` · <span class="warntext" title="Endring finnes bare for ${st.rows.length} av ${st.list.length}${st.manual ? '. Manuelle kurser har ingen dagsendring før kursen er oppdatert minst to ganger.' : ''}">DELSUM ${st.rows.length}/${st.list.length}</span>` : ''}</small>`
+      ? `<span class="${tone(st.pnl)}">${signed(st.pnl)} kr</span> <span class="${tone(st.pnl)}">${signed(st.pnl / st.base * 100, 2)} %</span><small>${st.date === today ? `i dag fra midnatt${st.traded < st.rows.length ? ` · <span title="Papirer uten kurs i dag regnes med 0 kursendring; bare valuta siden midnatt teller">${st.traded}/${st.rows.length} med kurs i dag</span>` : ''}` : 'siste kursdag ' + fmtDate(st.date)}${st.rows.length < st.list.length ? ` · <span class="warntext" title="Endring finnes bare for ${st.rows.length} av ${st.list.length}${st.manual ? '. Manuelle kurser har ingen dagsendring før kursen er oppdatert minst to ganger.' : ''}">DELSUM ${st.rows.length}/${st.list.length}</span>` : ''}</small>`
       : `<span class="muted">Ingen dagsendring</span><small>${st.manual ? 'manuell kurs' : fmtDate(today)}</small>`;
   };
   const stocks = all.filter(h => h.type === 'Aksje'), funds = all.filter(h => h.type !== 'Aksje');

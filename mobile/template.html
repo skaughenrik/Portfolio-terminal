@@ -138,7 +138,7 @@ function stats(list) {
   const date = ok.some(h => h.ddate === today) ? today : ok.map(h => h.ddate).sort().at(-1);
   const rows = ok.filter(h => h.ddate === date), base = sum(rows, h => h.base), pnl = sum(rows, h => h.daily);
   const ps = list.filter(h => h.gain != null), gain = ps.length ? sum(ps, h => h.gain) : null, inv = sum(ps, h => h.invested);
-  return {value: sum(list, h => h.value), pnl: base > 0 ? pnl : null, pct: base > 0 ? pnl / base * 100 : null, date, gain, gpct: gain != null && inv ? gain / inv * 100 : null};
+  return {traded: rows.filter(h => h.traded).length, n: rows.length, value: sum(list, h => h.value), pnl: base > 0 ? pnl : null, pct: base > 0 ? pnl / base * 100 : null, date, gain, gpct: gain != null && inv ? gain / inv * 100 : null};
 }
 function render() {
   const H = D.holdings.filter(h => h.value != null), total = sum(H, h => h.value);
@@ -147,7 +147,7 @@ function render() {
   const other = Math.max(0, 100 - eq - rent);
   const repo = D.repo || '';
   let html = `<div class="L"><div class="top"><div><div class="eyebrow">PORTEFØLJE · NOK</div><h1>${nf(total)}</h1>`
-    + `<div class="day ${tn(T.pnl)}">${sg(T.pnl)} kr · ${pc(T.pct)}</div><small>${T.date === D.daily_date ? 'i dag' : 'siste kursdag ' + dd(T.date)} · kurser ${new Date(D.asof).toLocaleString('nb-NO', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}</small></div>`
+    + `<div class="day ${tn(T.pnl)}">${sg(T.pnl)} kr · ${pc(T.pct)}</div><small>${T.date === D.daily_date ? 'i dag fra midnatt' + (T.traded < T.n ? ` · ${T.traded}/${T.n} med kurs i dag` : '') : 'siste kursdag ' + dd(T.date)} · kurser ${new Date(D.asof).toLocaleString('nb-NO', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}</small></div>`
     + (D.dispatch ? `<div style="text-align:right"><button class="refresh" id="rbtn" ${busy ? 'disabled' : ''}>↻ Oppdater nå</button><br><small id="rstat"></small></div>`
       : repo ? `<a class="refresh" href="https://github.com/${repo}/actions/workflows/mobil.yml" target="_blank" rel="noopener">↻ Oppdater nå</a>` : '') + `</div>`;
   if (D.errors.length) html += `<div class="note">Kursfeil for ${D.errors.length}: ${esc(D.errors.map(e => e.split(':')[0]).join(', '))}. Sist kjente kurs brukes.</div>`;
