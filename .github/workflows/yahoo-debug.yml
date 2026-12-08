@@ -9,6 +9,7 @@ jobs:
   debug:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install -q yfinance==1.8.0
@@ -27,3 +28,7 @@ jobs:
               print(sym, 'period=5d :', [(i.date().isoformat(), round(float(x), 2)) for i, x in c['Close'].tail(3).items()])
               fi = t.fast_info
               print(sym, 'fast_info last/prev:', fi.get('lastPrice'), fi.get('previousClose'))
+          import os, sys; os.environ['PORTFOLIO_DATA'] = '/tmp/x/portfolio.json'; sys.path.insert(0, '.'); import app
+          for sym in ['EQNR.OL', 'NOVO-B.CO', 'EURNOK=X']:
+              q = app.yahoo_quote(sym)
+              print(sym, 'app:', q['date'], q['price'], q.get('price_source'), 'prev', q['previous'])

@@ -185,10 +185,33 @@ def yahoo_quote(symbol):
     hist = t.history(**kw)
     if hist is None or hist.empty or hist['Close'].dropna().empty:
         raise ValueError('Ingen kursdata')
-    currency = (t.get_history_metadata() or {}).get('currency')
+    meta = t.get_history_metadata() or {}
+    currency = meta.get('currency')
     if not currency:
         raise ValueError('Valuta mangler i Yahoo-data')
-    return parse_history(hist, currency, now())
+    return fill_from_meta(parse_history(hist, currency, now()), meta)
+
+def fill_from_meta(q, meta):
+    """Yahoo har av og til en tom dagsstolpe (Close = NaN) for siste handelsdag, mens metadataene har
+    riktig siste kurs (regularMarketPrice/-Time). Da brukes den, merket med price_source='Yahoo siste kurs'."""
+    price, when = meta.get('regularMarketPrice'), meta.get('regularMarketTime')
+    try:
+        price = float(price)
+        if not math.isfinite(price) or price <= 0 or when is None:
+            return q
+        if hasattr(when, 'timestamp'):
+            when = when.timestamp()
+        tz = ZoneInfo(meta.get('exchangeTimezoneName') or 'Europe/Oslo')
+        day = datetime.fromtimestamp(float(when), tz).date().isoformat()
+    except (TypeError, ValueError, KeyError):
+        return q
+    if day <= q['date'] or day > today():
+        return q
+    factor = MINOR_UNITS[meta['currency']][1] if meta.get('currency') in MINOR_UNITS else 1
+    last = {'date': q['date'], 'price': q['price']}
+    point = {'date': day, 'price': price * factor}
+    return {**q, 'price': point['price'], 'date': day, 'previous': last,
+            'points': q['points'] + [point], 'price_source': 'Yahoo siste kurs'}
 
 def yahoo_fx_on(currency, day):
     """NOK per enhet `currency` på `day` (sluttkurs samme dag, ellers siste før). Returnerer (kurs, dato)."""

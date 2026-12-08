@@ -587,3 +587,32 @@ class KeepNewest(unittest.TestCase):
         r = app.refresh(fetch=lambda k: stale, retry=False)
         self.assertEqual(r['holdings'][0]['date'], '2026-12-04')
         self.assertEqual(r['holdings'][0]['price'], 110)
+
+
+class FillFromMeta(unittest.TestCase):
+    """Tom siste dagsstolpe hos Yahoo: siste kurs hentes fra metadata (regularMarketPrice/-Time)."""
+    def meta(self, price, ts, cur='NOK'):
+        return {'currency': cur, 'regularMarketPrice': price, 'regularMarketTime': ts, 'exchangeTimezoneName': 'Europe/Oslo'}
+
+    def test_fills_missing_last_day(self):
+        q = quote('NOK', [('2026-12-02', 100), ('2026-12-03', 102)])
+        ts = app.datetime(2026, 12, 4, 16, 25, tzinfo=app.TZ).timestamp()
+        r = app.fill_from_meta(q, self.meta(105, ts))
+        self.assertEqual((r['date'], r['price'], r['price_source']), ('2026-12-04', 105, 'Yahoo siste kurs'))
+        self.assertEqual(r['previous'], {'date': '2026-12-03', 'price': 102})
+        self.assertEqual(r['points'][-1], {'date': '2026-12-04', 'price': 105})
+
+    def test_minor_units_scaled(self):
+        q = quote('GBP', [('2026-12-03', 2.0)])
+        ts = app.datetime(2026, 12, 4, 16, 35, tzinfo=app.TZ).timestamp()
+        self.assertAlmostEqual(app.fill_from_meta(q, self.meta(210, ts, 'GBp'))['price'], 2.10)
+
+    def test_no_change_when_bar_exists_or_bad_meta(self):
+        q = quote('NOK', [('2026-12-03', 102), ('2026-12-04', 103)])
+        ts = app.datetime(2026, 12, 4, 16, 25, tzinfo=app.TZ).timestamp()
+        self.assertIs(app.fill_from_meta(q, self.meta(105, ts)), q)
+        q2 = quote('NOK', [('2026-12-03', 102)])
+        self.assertIs(app.fill_from_meta(q2, self.meta(float('nan'), ts)), q2)
+        self.assertIs(app.fill_from_meta(q2, self.meta(105, None)), q2)
+        future = app.datetime(2026, 12, 7, 10, 0, tzinfo=app.TZ).timestamp()
+        self.assertIs(app.fill_from_meta(q2, self.meta(105, future)), q2)
