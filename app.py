@@ -898,6 +898,250 @@ def save_transaction(s, b, fx_lookup=None):
     return t
 
 
+# ---------------------------------------------------------------- import fra megler (CSV)
+#
+# Leser transaksjonseksport fra Nordnet (og lignende CSV fra andre meglere) og foreslår kjøp, salg og
+# utbytte. Ingenting lagres før eieren har sett gjennom forslagene og valgt hvilke som skal inn.
+# Valutakurs for kjøp/salg utledes fra beløpet i NOK når det finnes: (|beløp| − kurtasje) / (antall × kurs)
+# for kjøp, (beløp + kurtasje) / (antall × kurs) for salg. Kildeskatt på utbytte (egen linje) trekkes fra.
+
+import base64, csv, io, unicodedata
+
+IMPORT_COLS = {
+    'id': ('id',),
+    'trade_date': ('handelsdag', 'handelsdato', 'trade date', 'transaksjonsdato', 'transaktionsdag', 'affärsdag'),
+    'book_date': ('bokføringsdag', 'bogføringsdag', 'bokföringsdag', 'dato', 'date', 'valørdag', 'oppgjørsdag'),
+    'type': ('transaksjonstype', 'transaktionstype', 'transaktionstyp', 'type', 'transaksjon'),
+    'name': ('verdipapir', 'værdipapirer', 'værdipapir', 'värdepapper', 'verdipapirnavn', 'instrument', 'navn', 'security', 'name'),
+    'isin': ('isin', 'isin-kode', 'isin kode'),
+    'qty': ('antall', 'antal', 'quantity', 'mengde'),
+    'price': ('kurs', 'pris', 'price', 'kurs per aksje'),
+    'amount': ('beløp', 'beløb', 'belopp', 'amount', 'nettobeløp', 'netto beløp'),
+    'fee': ('totale avgifter', 'samlede afgifter', 'totala avgifter', 'avgifter', 'kurtasje', 'kurtage', 'courtage', 'fee', 'fees'),
+    'fx': ('vekslingskurs', 'valutakurs', 'växelkurs', 'exchange rate'),
+    'cancel': ('makuleringsdato', 'makuleringsdag', 'annulleringsdato'),
+}
+
+def _norm(v):
+    v = unicodedata.normalize('NFC', str(v or '')).strip().lower().replace('﻿', '')
+    return re.sub(r'\s+', ' ', v)
+
+def import_decode(raw):
+    """Bytes → tekst. Nordnet bruker UTF-16 med BOM; andre UTF-8 eller Windows-1252."""
+    if raw[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        return raw.decode('utf-16')
+    for enc in ('utf-8-sig', 'cp1252'):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            pass
+    return raw.decode('latin-1')
+
+def import_number(v):
+    """'1 234,56' / '1.234,56' / '-1234.5' → float. Tom → None."""
+    v = str(v or '').strip().replace(' ', '').replace(' ', '').replace(' ', '')
+    if not v or v in ('-', '—'):
+        return None
+    if ',' in v and '.' in v:
+        v = v.replace('.', '').replace(',', '.') if v.rfind(',') > v.rfind('.') else v.replace(',', '')
+    elif ',' in v:
+        v = v.replace(',', '.') if v.count(',') == 1 else v.replace(',', '')
+    try:
+        x = float(v)
+    except ValueError:
+        return None
+    return x if math.isfinite(x) else None
+
+def import_date(v):
+    v = str(v or '').strip()[:10]
+    for fmt in ('%Y-%m-%d', '%d.%m.%Y', '%d/%m/%Y', '%d-%m-%Y', '%Y/%m/%d'):
+        try:
+            return datetime.strptime(v, fmt).date().isoformat()
+        except ValueError:
+            pass
+    return None
+
+def import_kind(t):
+    t = _norm(t).upper()
+    if not t:
+        return None
+    if 'SKATT' in t or 'SKAT' in t:
+        return None if 'TILBAKE' in t or 'REFUSJON' in t else 'tax'
+    if any(k in t for k in ('UTBYTTE', 'UDBYTTE', 'UTDELNING', 'DIVIDEND')):
+        return 'dividend'
+    if any(k in t for k in ('KJØP', 'KØB', 'KÖP', 'BUY')) or t in ('KJØPT', 'KÖPT'):
+        return 'buy'
+    if any(k in t for k in ('SOLGT', 'SALG', 'SÅLD', 'SALG', 'SELL', 'SOLD')):
+        return 'sell'
+    return None
+
+def import_rows(text):
+    """Tekst → liste av dict med kolonnenøkler fra IMPORT_COLS. Skilletegn og overskrifter gjenkjennes automatisk."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        raise ValueError('Filen er tom')
+    head = lines[0]
+    delim = max(('\t', ';', ','), key=head.count)
+    rd = list(csv.reader(io.StringIO('\n'.join(lines)), delimiter=delim))
+    header = [_norm(h) for h in rd[0]]
+    col, after = {}, {}
+    for i, h in enumerate(header):
+        for key, names in IMPORT_COLS.items():
+            if key not in col and h in names:
+                col[key] = i
+        # «Valuta» rett etter Beløp / Totale avgifter er valutaen for det beløpet (Nordnet-format)
+        if h in ('valuta', 'currency', 'valuta.1') and i > 0:
+            prev = header[i - 1]
+            if prev in IMPORT_COLS['amount']:
+                after['amount_ccy'] = i
+            elif prev in IMPORT_COLS['fee']:
+                after['fee_ccy'] = i
+            elif 'price_ccy' not in after and 'currency' not in col:
+                col['currency'] = i
+    if 'type' not in col or ('trade_date' not in col and 'book_date' not in col):
+        raise ValueError('Fant ikke kolonnene for dato og transaksjonstype. Er dette en transaksjonseksport fra megleren?')
+    col.update(after)
+    out = []
+    for n, r in enumerate(rd[1:], start=2):
+        g = lambda k: r[col[k]].strip() if k in col and col[k] < len(r) else ''
+        out.append({'line': n, **{k: g(k) for k in list(IMPORT_COLS) + ['currency', 'amount_ccy', 'fee_ccy']}})
+    return out
+
+def _simple(name):
+    n = _norm(name)
+    n = re.sub(r'\b(asa|as|ab|a/s|plc|inc|ltd|nv|sa|se|oyj|class|cl|ser|series)\b\.?', ' ', n)
+    return re.sub(r'[^a-z0-9æøå]', '', n)
+
+def import_match(s, isin, name):
+    """Finn beholdning: først ISIN, så navn. Returnerer (holding_id, hvordan)."""
+    if isin:
+        for h in s['holdings']:
+            if h.get('isin') and h['isin'].upper() == isin.upper():
+                return h['id'], 'isin'
+    sn = _simple(name)
+    if sn:
+        hits = [h for h in s['holdings'] if _simple(h['name']) == sn]
+        if not hits:
+            # Det ene navnet starter med det andre (f.eks. «Dansk Selskab B» og «Dansk Selskab B A/S»); minst 4 tegn.
+            hits = [h for h in s['holdings'] if min(len(sn), len(_simple(h['name']))) >= 4
+                    and (_simple(h['name']).startswith(sn) or sn.startswith(_simple(h['name'])))]
+        if len(hits) == 1:
+            return hits[0]['id'], 'navn'
+    return None, None
+
+def import_preview(s, raw):
+    """Forslag fra en CSV-fil. Ingenting lagres. Hver linje får holding_id (forslag), status og forklaring."""
+    rows = import_rows(import_decode(raw))
+    hold = {h['id']: h for h in s['holdings']}
+    existing_ids = {t.get('import_id') for t in s.get('transactions', []) if t.get('import_id')}
+    # Kildeskatt-linjer knyttes til utbytte med samme dato og samme papir
+    taxes = {}
+    for r in rows:
+        if import_kind(r['type']) == 'tax' and not r['cancel']:
+            k = (r['trade_date'] or r['book_date'], r['isin'] or _simple(r['name']))
+            taxes[k] = taxes.get(k, 0.0) + abs(import_number(r['amount']) or 0.0)
+    out = []
+    for r in rows:
+        kind = import_kind(r['type'])
+        d = import_date(r['trade_date']) or import_date(r['book_date'])
+        item = {'line': r['line'], 'raw_type': r['type'], 'type': kind, 'date': d, 'name': r['name'], 'isin': r['isin'],
+                'import_id': r['id'] or None, 'holding_id': None, 'match': None, 'skip': None, 'duplicate': False, 'warnings': []}
+        if kind == 'tax':
+            continue                                  # vises som del av utbyttet
+        if r['cancel']:
+            item['skip'] = 'Makulert'
+        elif kind is None:
+            item['skip'] = 'Ikke kjøp, salg eller utbytte'
+        elif not d:
+            item['skip'] = 'Ugyldig dato'
+        if item['skip']:
+            out.append(item)
+            continue
+        hid, how = import_match(s, r['isin'], r['name'])
+        item['holding_id'], item['match'] = hid, how
+        h = hold.get(hid)
+        qty, price, amount = import_number(r['qty']), import_number(r['price']), import_number(r['amount'])
+        fee = abs(import_number(r['fee']) or 0.0)
+        amount_ccy = (r['amount_ccy'] or 'NOK').upper()
+        if kind == 'dividend':
+            tax = taxes.get((r['trade_date'] or r['book_date'], r['isin'] or _simple(r['name'])), 0.0)
+            if amount is None or amount_ccy != 'NOK':
+                item['skip'] = 'Utbytte uten beløp i NOK'
+            else:
+                item.update(amount_nok=round(abs(amount) - tax, 2), tax_nok=round(tax, 2), quantity=abs(qty) if qty else None)
+                if tax:
+                    item['warnings'].append(f'Kildeskatt {tax:.2f} kr trukket fra')
+        else:
+            if not qty or not price:
+                item['skip'] = 'Mangler antall eller kurs'
+            else:
+                qty, price = abs(qty), abs(price)
+                ccy = ((s['quotes'].get(h['symbol']) or {}).get('currency') if h and h['mode'] == 'yahoo' else None) or (h['currency'] if h else None) or (r['currency'] or 'NOK').upper()
+                fx, fee_nok = None, fee if (r['fee_ccy'] or 'NOK').upper() == 'NOK' else None
+                if ccy == 'NOK':
+                    fx = 1.0
+                elif amount is not None and amount_ccy == 'NOK' and fee_nok is not None:
+                    gross = abs(amount) - fee_nok if kind == 'buy' else abs(amount) + fee_nok
+                    fx = gross / (qty * price) if gross > 0 else None
+                if fx is None:
+                    vk = import_number(r['fx'])
+                    now_fx = (s['fx'].get(ccy) or {}).get('price')
+                    if vk and now_fx:
+                        fx = min((vk, 1 / vk), key=lambda c: abs(c / now_fx - 1))
+                        item['warnings'].append('Valutakurs fra filens vekslingskurs')
+                    elif vk:
+                        fx = vk
+                        item['warnings'].append('Valutakurs fra filen, ikke kontrollert')
+                if fee_nok is None:
+                    fee_nok = fee * fx if fx else 0.0
+                if ccy != 'NOK' and fx:
+                    now_fx = (s['fx'].get(ccy) or {}).get('price')
+                    if now_fx and not 0.5 < fx / now_fx < 2:
+                        item['warnings'].append(f'Uvanlig valutakurs {fx:.4f} mot dagens {now_fx:.4f}. Kontroller.')
+                item.update(quantity=qty, price=price, currency=ccy, fx_rate=round(fx, 6) if fx else None, fee_nok=round(fee_nok, 2))
+                if amount is not None and amount_ccy == 'NOK':
+                    item['amount_nok'] = round(abs(amount), 2)
+                if not fx:
+                    item['skip'] = 'Mangler valutakurs'
+        if not item['skip'] and h:
+            item['duplicate'] = bool(item['import_id'] and item['import_id'] in existing_ids) or any(
+                t['holding_id'] == hid and t['type'] == kind and t['date'] == d and (
+                    abs((t.get('amount_nok') or 0) - item.get('amount_nok', 0)) < 1 if kind == 'dividend'
+                    else abs((t.get('quantity') or 0) - item['quantity']) < 1e-9)
+                for t in s.get('transactions', []))
+        if not item['skip'] and not hid:
+            item['warnings'].append('Velg beholdning')
+        out.append(item)
+    return out
+
+def import_save(s, items):
+    """Lagre valgte linjer. Alt eller ingenting: feiler én linje, lagres ingen."""
+    order = {'buy': 0, 'bonus': 1, 'dividend': 2, 'sell': 3}
+    items = sorted(items, key=lambda x: (str(x.get('date')), order.get(x.get('type'), 9)))
+    work = json.loads(json.dumps(s))
+    saved = []
+    for it in items:
+        b = {k: it.get(k) for k in ('holding_id', 'type', 'date', 'quantity', 'price', 'fx_rate', 'amount_nok', 'tax_nok')}
+        b['fee'] = it.get('fee_nok')
+        b['note'] = 'Importert fra CSV'
+        try:
+            t = save_transaction(work, b)
+        except ValueError as e:
+            raise ValueError(f'Linje {it.get("line")} ({it.get("name") or ""} {it.get("date")}): {e}')
+        if it.get('import_id'):
+            t['import_id'] = str(it['import_id'])[:40]
+        if t['type'] in ('buy', 'sell') and t['currency'] != 'NOK':
+            t['fx_source'] = 'import'
+        h = next(x for x in work['holdings'] if x['id'] == t['holding_id'])
+        isin = str(it.get('isin') or '').strip().upper()
+        if isin and not h.get('isin') and re.fullmatch(r'[A-Z]{2}[A-Z0-9]{9}[0-9]', isin):
+            h['isin'] = isin                          # neste import finner beholdningen på ISIN
+        saved.append(t)
+    s['transactions'] = work['transactions']
+    s['holdings'] = work['holdings']
+    return saved
+
+
 # ---------------------------------------------------------------- historisk porteføljeverdi
 #
 # Porteføljeverdien bakover i tid regnes ut fra transaksjonene (antall per dag) og daglige
@@ -1346,10 +1590,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get('Content-Length', '0'))
-            if length > 100000:
+            path = urlparse(self.path).path
+            if length > (8_000_000 if path == '/api/import/preview' else 100000):
                 raise ValueError('For stor forespørsel')
             b = json.loads(self.rfile.read(length))
-            path = urlparse(self.path).path
             if path == '/api/refresh':
                 self.respond(refresh())
                 return
@@ -1366,6 +1610,12 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     snap = load()
                 self.respond({'results': find_fund_symbols(snap)})
+                return
+            if path == '/api/import/preview':
+                raw = base64.b64decode(str(b.get('data') or ''), validate=True)
+                with LOCK:
+                    snap = load()
+                self.respond({'rows': import_preview(snap, raw)})
                 return
             if path == '/api/dividends/suggest':
                 with LOCK:
@@ -1394,6 +1644,11 @@ class Handler(BaseHTTPRequestHandler):
                 elif path == '/api/funds/apply-symbols':
                     apply_fund_symbols(s, b.get('items') or [])
                     save(s, 'fond-yahoo-symboler')
+                elif path == '/api/import/save':
+                    if not b.get('items'):
+                        raise ValueError('Velg minst én linje')
+                    import_save(s, b['items'])
+                    save(s, 'import')
                 elif path == '/api/dividends/save':
                     save_dividends(s, b.get('holding_id'), b.get('items') or [])
                     save(s, 'utbytte')

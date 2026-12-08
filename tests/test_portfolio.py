@@ -502,6 +502,90 @@ class Reconstructed(unittest.TestCase):
             app.BENCHMARK_SYMBOLS = old
 
 
+class Import(unittest.TestCase):
+    HEAD = ['Id', 'Bokføringsdag', 'Handelsdag', 'Oppgjørsdag', 'Portefølje', 'Transaksjonstype', 'Verdipapir', 'ISIN', 'Antall', 'Kurs',
+            'Rente', 'Totale Avgifter', 'Valuta', 'Beløp', 'Valuta', 'Kjøpsverdi', 'Valuta', 'Resultat', 'Valuta', 'Totalt antall',
+            'Saldo', 'Vekslingskurs', 'Transaksjonstekst', 'Makuleringsdato']
+
+    def csv(self, rows):
+        line = lambda r: '\t'.join(r)
+        body = [line(self.HEAD)] + [line([r.get('id', ''), r['d'], r['d'], r['d'], '123', r['t'], r.get('n', ''), r.get('isin', ''), r.get('q', ''),
+                r.get('p', ''), '', r.get('fee', ''), 'NOK', r.get('a', ''), 'NOK', '', '', '', '', '', '', r.get('vk', ''), '', r.get('cx', '')]) for r in rows]
+        return ('\n'.join(body)).encode('utf-16')    # som Nordnet: UTF-16 med BOM, tabulator
+
+    def setUp(self):
+        self.s = state([holding('n', 'N.OL', 10), holding('d', 'D.CO', 100, 'DKK')],
+                       {'N.OL': quote('NOK', [('2026-12-03', 100), ('2026-12-04', 100)]), 'D.CO': quote('DKK', [('2026-12-03', 50), ('2026-12-04', 50)])},
+                       fx={'DKK': quote('NOK', [('2026-12-03', 1.6), ('2026-12-04', 1.6)])})
+        self.s['holdings'][0]['isin'] = 'NO0000000001'
+        self.s['holdings'][0]['name'] = 'Norsk ASA'
+        self.s['holdings'][1]['name'] = 'Dansk Selskab B A/S'
+
+    def test_numbers_dates_kinds(self):
+        self.assertEqual(app.import_number('1 234,56'), 1234.56)
+        self.assertEqual(app.import_number('1.234,56'), 1234.56)
+        self.assertEqual(app.import_number('-1,234.5'), -1234.5)
+        self.assertEqual(app.import_number('12,5'), 12.5)
+        self.assertIsNone(app.import_number(''))
+        self.assertEqual(app.import_date('03.12.2026'), '2026-12-03')
+        self.assertEqual(app.import_date('2026-12-03'), '2026-12-03')
+        self.assertEqual([app.import_kind(x) for x in ('KJØPT', 'SOLGT', 'UTBYTTE', 'KUPONGSKATT', 'INNSKUDD', 'TILBAKEBETALING KILDESKATT')],
+                         ['buy', 'sell', 'dividend', 'tax', None, None])
+
+    def test_preview_nordnet(self):
+        raw = self.csv([
+            {'id': '1', 'd': '2026-11-02', 't': 'KJØPT', 'n': 'Norsk ASA', 'isin': 'NO0000000001', 'q': '10', 'p': '95,5', 'fee': '49', 'a': '-1 004,00'},
+            # DKK-kjøp: 100 × 50 DKK, beløp 8 099 NOK inkl. 99 kurtasje → FX = (8 099 − 99) / 5 000 = 1,6
+            {'id': '2', 'd': '2026-11-03', 't': 'KJØPT', 'n': 'Dansk Selskab B', 'q': '100', 'p': '50', 'fee': '99', 'a': '-8 099', 'vk': '1,6'},
+            {'id': '3', 'd': '2026-11-20', 't': 'UTBYTTE', 'n': 'Dansk Selskab B', 'q': '100', 'a': '400'},
+            {'id': '4', 'd': '2026-11-20', 't': 'KUPONGSKATT', 'n': 'Dansk Selskab B', 'a': '-108'},
+            {'id': '5', 'd': '2026-11-21', 't': 'INNSKUDD', 'a': '5000'},
+            {'id': '6', 'd': '2026-11-22', 't': 'SOLGT', 'n': 'Norsk ASA', 'isin': 'NO0000000001', 'q': '1', 'p': '99', 'fee': '1', 'a': '98', 'cx': '2026-11-23'},
+        ])
+        rows = {r['line']: r for r in app.import_preview(self.s, raw)}
+        a = rows[2]
+        self.assertEqual((a['type'], a['holding_id'], a['match'], a['quantity'], a['price'], a['fx_rate'], a['fee_nok']), ('buy', 'n', 'isin', 10, 95.5, 1.0, 49))
+        b = rows[3]
+        self.assertEqual((b['holding_id'], b['match'], b['currency']), ('d', 'navn', 'DKK'))
+        self.assertAlmostEqual(b['fx_rate'], 1.6)
+        c = rows[4]
+        self.assertEqual((c['type'], c['amount_nok'], c['tax_nok']), ('dividend', 292, 108))   # netto = 400 − 108
+        self.assertNotIn(5, rows)                       # skattelinjen er slått sammen med utbyttet
+        self.assertEqual(rows[6]['skip'], 'Ikke kjøp, salg eller utbytte')
+        self.assertEqual(rows[7]['skip'], 'Makulert')
+
+    def test_save_and_duplicates(self):
+        raw = self.csv([
+            {'id': '9', 'd': '2026-11-02', 't': 'KJØPT', 'n': 'Norsk ASA', 'isin': 'NO0000000001', 'q': '10', 'p': '95,5', 'fee': '49', 'a': '-1 004'},
+            {'id': '10', 'd': '2026-11-05', 't': 'SOLGT', 'n': 'Norsk ASA', 'isin': 'NO0000000001', 'q': '4', 'p': '100', 'fee': '10', 'a': '390'},
+        ])
+        items = [r for r in app.import_preview(self.s, raw) if not r['skip']]
+        app.import_save(self.s, list(reversed(items)))      # salg før kjøp i lista: sorteres etter dato
+        txs = [t for t in self.s['transactions'] if t['holding_id'] == 'n']
+        self.assertEqual([(t['type'], t['quantity'], t['import_id']) for t in txs], [('buy', 10, '9'), ('sell', 4, '10')])
+        self.assertEqual(txs[0]['fee_nok'], 49)
+        dk = [r for r in app.import_preview(self.s, self.csv([{'d': '2026-11-03', 't': 'KJØPT', 'n': 'Dansk Selskab B', 'isin': 'DK0000000002', 'q': '1', 'p': '50', 'fee': '0', 'a': '-80'}])) if not r['skip']]
+        app.import_save(self.s, dk)
+        self.assertEqual(self.s['holdings'][1]['isin'], 'DK0000000002')          # ISIN lagres for neste import
+        again = app.import_preview(self.s, raw)
+        self.assertTrue(all(r['duplicate'] for r in again))
+        # Alt eller ingenting: salg av mer enn eid feiler, og ingenting lagres
+        n = len(self.s['transactions'])
+        bad = self.csv([{'d': '2026-11-06', 't': 'SOLGT', 'n': 'Norsk ASA', 'isin': 'NO0000000001', 'q': '50', 'p': '100', 'a': '5000'}])
+        with self.assertRaises(ValueError):
+            app.import_save(self.s, [r for r in app.import_preview(self.s, bad) if not r['skip']])
+        self.assertEqual(len(self.s['transactions']), n)
+
+    def test_semicolon_utf8_and_bad_file(self):
+        txt = 'Handelsdag;Transaksjonstype;Verdipapir;Antall;Kurs;Beløp\n03.11.2026;Kjøp;Norsk ASA;5;100,00;-500\n'
+        rows = app.import_preview(self.s, txt.encode('utf-8-sig'))
+        self.assertEqual((rows[0]['type'], rows[0]['holding_id'], rows[0]['quantity']), ('buy', 'n', 5))
+        unknown = 'Handelsdag;Transaksjonstype;Verdipapir;Antall;Kurs\n03.11.2026;Kjøp;Ukjent;5;1\n'
+        self.assertIsNone(app.import_preview(self.s, unknown.encode())[0]['holding_id'])
+        with self.assertRaises(ValueError):
+            app.import_preview(self.s, 'a,b,c\n1,2,3'.encode())
+
+
 class Meta(unittest.TestCase):
     def test_domain_of(self):
         self.assertEqual(app.domain_of('https://www.example.com/om-oss'), 'example.com')

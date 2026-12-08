@@ -239,3 +239,6 @@ table.txall th{cursor:default}
 @media(max-width:760px){.side{grid-template-columns:minmax(0,1fr)}.minis{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}.agrid{grid-template-columns:minmax(0,1fr)}.cmplegend{flex-wrap:wrap}}
 .view{grid-template-columns:minmax(0,1fr)}
 @media(max-width:760px){table.main:not(.txall) th:nth-child(8),table.main:not(.txall) td:nth-child(8){display:none}table.main tr.grouprow td small,table.main tr.totalrow td small{display:block;margin:2px 0 0}.inst{gap:10px}}
+.txlist.imp{max-height:55vh}.imp select{padding:5px 8px;font-size:12px;max-width:200px;border-radius:8px}.imp td{font-size:12px}.imp tr.muted td{opacity:.55}
+#impDialog{width:min(1250px,97vw)}
+.imp th{text-align:left}.imp th:nth-child(n+6){text-align:right}

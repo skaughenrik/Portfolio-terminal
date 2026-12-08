@@ -550,6 +550,53 @@ $('findSym').onclick = async () => {
   finally { b.disabled = false; b.textContent = 'Finn fondskurser automatisk'; }
 };
 $('symClose').onclick = () => $('symDialog').close();
+// ------------------------------------------------------------ Import fra megler (CSV)
+let impRows = [];
+$('impBtn').onclick = () => { $('impFile').value = ''; $('impFile').click(); };
+$('impFile').onchange = async () => {
+  const f = $('impFile').files[0]; if (!f) return;
+  const b = $('impBtn'); b.disabled = true; b.textContent = 'Leser fil …';
+  try {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    impRows = (await api('import/preview', {data: btoa(bin)})).rows;
+    renderImport(); $('impError').textContent = ''; $('impDialog').showModal();
+  } catch (err) { error = 'Import: ' + err.message; render(); }
+  finally { b.disabled = false; b.textContent = 'Importer CSV'; }
+};
+function renderImport() {
+  const opts = [...data.holdings].sort((a, b) => a.name.localeCompare(b.name, 'nb'));
+  const usable = r => !r.skip;
+  const fresh = impRows.filter(r => usable(r) && !r.duplicate).length, dup = impRows.filter(r => usable(r) && r.duplicate).length, skip = impRows.filter(r => r.skip).length;
+  $('impSum').textContent = `${impRows.length} linjer: ${fresh} nye · ${dup} finnes allerede · ${skip} hoppes over`;
+  $('impBody').innerHTML = impRows.map((r, i) => {
+    const ok = usable(r), on = ok && !r.duplicate && r.holding_id;
+    const note = [r.skip, r.duplicate ? 'Finnes allerede' : '', r.match === 'navn' ? 'Funnet på navn' : r.match === 'isin' ? 'Funnet på ISIN' : '', ...(r.warnings || [])].filter(Boolean).join(' · ');
+    return `<tr class="${ok ? '' : 'muted'}"><td><input type="checkbox" data-i="${i}" ${on ? 'checked' : ''} ${ok ? '' : 'disabled'}></td><td>${fmtDate(r.date)}</td>`
+      + `<td>${r.type && TX_LABEL[r.type] ? `<span class="txtype ${r.type}">${TX_LABEL[r.type]}</span>` : esc(r.raw_type)}</td><td style="text-align:left;white-space:normal;max-width:200px">${esc(r.name)}${r.isin ? `<span class="sub">${esc(r.isin)}</span>` : ''}</td>`
+      + `<td>${ok ? `<select data-h="${i}"><option value="">Velg …</option>${opts.map(h => `<option value="${esc(h.id)}" ${h.id === r.holding_id ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select>` : ''}</td>`
+      + `<td>${r.quantity ? qty(r.quantity) : '—'}</td><td>${r.price ? nf(r.price, 2) + ' ' + esc(r.currency || '') : '—'}</td><td>${r.fx_rate && r.currency !== 'NOK' ? nf(r.fx_rate, 4) : '—'}</td>`
+      + `<td>${r.fee_nok ? nf(r.fee_nok, 2) : '—'}</td><td>${r.amount_nok != null ? nf(r.amount_nok, 2) : '—'}${r.tax_nok ? `<span class="sub">skatt ${nf(r.tax_nok, 2)}</span>` : ''}</td>`
+      + `<td style="text-align:left;white-space:normal;min-width:160px" class="${r.skip || r.duplicate ? 'muted' : (r.warnings || []).length ? 'warntext' : ''}">${esc(note)}</td></tr>`;
+  }).join('') || '<tr><td colspan="11" class="muted">Ingen linjer.</td></tr>';
+  updImp();
+}
+const updImp = () => { const n = $('impBody').querySelectorAll('input:checked').length; $('impSave').textContent = `Importer valgte (${n})`; $('impSave').disabled = !n; };
+$('impBody').onchange = e => {
+  const sel = e.target.closest('select[data-h]');
+  if (sel) { const i = +sel.dataset.h; impRows[i].holding_id = sel.value || null; const c = $('impBody').querySelector(`input[data-i="${i}"]`); if (sel.value && !impRows[i].duplicate) c.checked = true; if (!sel.value) c.checked = false; }
+  updImp();
+};
+$('impAll').onchange = e => { for (const c of $('impBody').querySelectorAll('input[data-i]:not(:disabled)')) c.checked = e.target.checked && !!impRows[+c.dataset.i].holding_id; updImp(); };
+$('impClose').onclick = () => $('impDialog').close();
+$('impSave').onclick = async () => {
+  const items = [...$('impBody').querySelectorAll('input[data-i]:checked')].map(c => impRows[+c.dataset.i]);
+  const missing = items.find(r => !r.holding_id);
+  if (missing) { $('impError').textContent = `Velg beholdning for ${missing.name || 'linje ' + missing.line}.`; return; }
+  $('impSave').disabled = true; $('impError').textContent = '';
+  try { data = await api('import/save', {items}); $('impDialog').close(); txFilter = 'alle'; render(); }
+  catch (err) { $('impError').textContent = err.message; updImp(); }
+};
 $('symSave').onclick = async () => {
   const items = [...$('symBody').querySelectorAll('input[type=checkbox]:checked')].map(c => {
     const i = +c.dataset.i, sel = $('symBody').querySelector(`select[data-s="${i}"]`);

@@ -67,10 +67,11 @@ Kjør testene etter hver endring. Nye beregninger skal ha tester i `tests/test_p
 - YTD = TWR fra fjorårets siste dag (`f'{year-1}-12-31'`, siste punkt ≤ den datoen).
 
 ## Kjente begrensninger
-Se teknisk vurdering i prosjektet. Viktigst: ingen CSV-import fra megler, Splitter oppdages og varsles, men antall må justeres manuelt. Helligdager er ikke kjent (kan gi falsk GAMMEL dagen etter en helligdag). Appen ligger fortsatt i Downloads.
+Se teknisk vurdering i prosjektet. Viktigst: Splitter oppdages og varsles, men antall må justeres manuelt. Helligdager er ikke kjent (kan gi falsk GAMMEL dagen etter en helligdag). Appen ligger fortsatt i Downloads.
 
 ## v2.0: ny stil, analyse og indeks
 - Faner: Oversikt (verdi, graf, beholdninger), Analyse (aktivaklasse, type, valuta, konto, sektor, land, største posisjoner, varmekart), Transaksjoner (alle transaksjoner, filter og søk).
 - `data/meta_cache.json` (cache, ikke produksjonsdata): sektor, land og nettside per Yahoo-symbol (`refresh_meta`, fornyes etter 30 dager, feil prøves igjen etter 7). `h.meta` i state. Beholdningsfeltet `website` (valgfritt) går foran Yahoo-nettsiden.
 - Logo: favicon-tjeneste (Google s2) på domenet; faller tilbake til initialer. Nettleseren sender bare domenet, aldri antall eller verdi.
 - Indeks: Oslo Børs (`BENCHMARK_SYMBOLS`, første som virker av OSEBX.OL, ^OSEAX, OBX.OL; `PORTFOLIO_BENCHMARK` overstyrer), lagret i price_history under `__benchmark__`. `history_view` gir `benchmark.periods` (sluttkurs ≤ fra-dato til ≤ til-dato) og `levels`, og hvert punkt får `idx` (kumulativ TWR, `twr_index`). «Sammenlign» viser begge i prosent fra periodens start.
+- CSV-import (`import_preview`/`import_save`, `POST /api/import/preview {data: base64}` og `/api/import/save {items}`): Nordnet-eksport (UTF-16, tabulator) og lignende CSV (skilletegn og overskrifter gjenkjennes). Kjøp/salg/utbytte; kildeskatt-linjer trekkes fra utbytte samme dag; makulerte linjer hoppes over. Beholdning finnes på ISIN, så navn; eieren velger resten. FX = (|beløp| ∓ kurtasje) / (antall × kurs) når beløpet er i NOK, ellers vekslingskurs (eller 1/vekslingskurs, det som ligger nærmest dagens kurs). Duplikater (samme `import_id`, eller samme beholdning/type/dato/antall) er ikke valgt. Lagring er alt eller ingenting, med backup, og ISIN lagres på beholdningen.
