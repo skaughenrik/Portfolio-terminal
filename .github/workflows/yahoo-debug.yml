@@ -1,0 +1,31 @@
+# Midlertidig: feilsøk manglende sluttkurs hos Yahoo (kun offentlige tickere).
+name: Yahoo-feilsøk
+on:
+  push:
+    paths: ['.github/workflows/yahoo-debug.yml']
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.12'}
+      - run: pip install -q yfinance==1.8.0
+      - shell: python
+        run: |
+          import yfinance as yf
+          for sym in ['CLAS-B.ST', 'EQNR.OL', 'NOVO-B.CO']:
+              t = yf.Ticker(sym)
+              a = t.history(period='1mo', interval='1d', auto_adjust=False)
+              print(sym, 'daily   :', [(i.date().isoformat(), round(float(x), 2)) for i, x in a['Close'].tail(4).items()])
+              try:
+                  r = t.history(period='1mo', interval='1d', auto_adjust=False, repair=True)
+                  print(sym, 'repair  :', [(i.date().isoformat(), round(float(x), 2)) for i, x in r['Close'].tail(4).items()])
+              except Exception as e:
+                  print(sym, 'repair err', e)
+              h = t.history(period='5d', interval='60m', auto_adjust=False)
+              last = h['Close'].dropna().groupby(h['Close'].dropna().index.date).last()
+              print(sym, 'hourly  :', [(str(d), round(float(x), 2)) for d, x in last.tail(4).items()])
+              m = t.get_history_metadata()
+              print(sym, 'meta    :', {k: m.get(k) for k in ('regularMarketPrice', 'regularMarketTime', 'chartPreviousClose', 'previousClose', 'regularMarketPreviousClose')})
