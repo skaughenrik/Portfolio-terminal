@@ -52,6 +52,15 @@ svg{width:100%;height:180px;display:block}
 .tag{font:600 9px var(--mono);border:1px solid #765223;color:#ffc56b;border-radius:3px;padding:1px 4px;margin-left:4px}
 .note{border:1px solid #765223;background:#302519;color:#ffd08a;border-radius:8px;padding:9px 11px;font-size:12px;margin-bottom:10px}
 footer{color:var(--dim);font-size:11px;margin-top:18px;line-height:1.5}
+/* PC / nettbrett på tvers: oversikt til venstre, beholdninger til høyre */
+@media (min-width:1000px){
+body{max-width:1280px;padding:28px 32px 48px;font-size:14px}
+#app:not([hidden]){display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:28px;align-items:start}
+.L{position:sticky;top:20px}.top h1{font-size:38px}svg{height:260px}
+.R .seg{margin-top:0}.row{padding:9px 14px}.h{margin-bottom:4px}
+.kv{grid-template-columns:repeat(4,1fr)}.chips{flex-wrap:wrap;overflow:visible}
+.row:hover{background:#1b2127}
+}
 </style></head><body>
 <div id="lock"><form id="lf"><div class="eyebrow">PORTFOLIO TERMINAL</div><input id="pw" type="password" autocomplete="current-password" placeholder="Passord" autofocus>
 <label><input type="checkbox" id="remember" checked style="width:auto"> Husk på denne enheten</label><button>Åpne</button><small id="lerr" class="neg"></small></form></div>
@@ -137,7 +146,7 @@ function render() {
   const eq = sum(H.filter(h => h.ac === 'Aksjer'), h => h.value) / total * 100, rent = sum(H.filter(h => h.ac === 'Renter'), h => h.value) / total * 100;
   const other = Math.max(0, 100 - eq - rent);
   const repo = D.repo || '';
-  let html = `<div class="top"><div><div class="eyebrow">PORTEFØLJE · NOK</div><h1>${nf(total)}</h1>`
+  let html = `<div class="L"><div class="top"><div><div class="eyebrow">PORTEFØLJE · NOK</div><h1>${nf(total)}</h1>`
     + `<div class="day ${tn(T.pnl)}">${sg(T.pnl)} kr · ${pc(T.pct)}</div><small>${T.date === D.daily_date ? 'i dag' : 'siste kursdag ' + dd(T.date)} · kurser ${new Date(D.asof).toLocaleString('nb-NO', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}</small></div>`
     + (D.dispatch ? `<div style="text-align:right"><button class="refresh" id="rbtn" ${busy ? 'disabled' : ''}>↻ Oppdater nå</button><br><small id="rstat"></small></div>`
       : repo ? `<a class="refresh" href="https://github.com/${repo}/actions/workflows/mobil.yml" target="_blank" rel="noopener">↻ Oppdater nå</a>` : '') + `</div>`;
@@ -146,9 +155,9 @@ function render() {
   html += `<div class="cards">${card('AKSJER', S)}${card('FOND', F)}</div>`;
   html += `<div class="panel"><div class="pad"><small>Aksjer ${nf(eq, 1)} % · Renter ${nf(rent, 1)} %${other > .05 ? ` · Annet ${nf(other, 1)} %` : ''}</small><div class="alloc"><span style="width:${eq}%;background:var(--amber)"></span><span style="width:${rent}%;background:var(--blue)"></span><span style="width:${other}%;background:#55606b"></span></div>`
     + `<div class="sum" id="psum"></div></div><svg id="ch" viewBox="0 0 400 180" preserveAspectRatio="none"></svg><div class="chips" id="chips"></div></div>`;
-  html += `<div class="seg" id="seg">${[['alle', 'Alle'], ['aksjer', 'Aksjer'], ['fond', 'Fond']].map(([k, l]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  html += `</div><div class="R"><div class="seg" id="seg">${[['alle', 'Alle'], ['aksjer', 'Aksjer'], ['fond', 'Fond']].map(([k, l]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   html += `<div class="sorts" id="sorts">${[['value', 'Verdi'], ['daily', 'I dag kr'], ['change', 'I dag %'], ['gain', 'Gevinst'], ['gain_pct', 'Avkastning'], ['irr', 'Årlig'], ['name', 'Navn']].map(([k, l]) => `<button data-s="${k}" class="${sort === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="list"></div>`;
-  html += `<footer>Oppdateres automatisk hvert kvarter i børstiden. Avkastning per periode er tidsvektet og inkluderer utbytte. Kjøp, salg og nye fond registreres i appen på Macen og publiseres derfra. <a href="#" id="logout" style="color:var(--dim)">Logg ut</a></footer>`;
+  html += `<footer>Oppdateres automatisk hvert kvarter i børstiden. Avkastning per periode er tidsvektet og inkluderer utbytte. Kjøp, salg og nye fond registreres i appen på Macen og publiseres derfra. <a href="#" id="logout" style="color:var(--dim)">Logg ut</a></footer></div>`;
   $('app').innerHTML = html;
   $('chips').onclick = e => { const c = e.target.closest('[data-p]'); if (c) { per = c.dataset.p; chart(); } };
   $('seg').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { view = b.dataset.v; render(); } };

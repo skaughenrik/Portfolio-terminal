@@ -26,11 +26,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      ok: ${{ steps.ready.outputs.ok }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Sjekk at data og passord finnes
         id: ready
         env:
@@ -42,7 +41,7 @@ jobs:
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         if: steps.ready.outputs.ok == 'true'
         with:
           python-version: '3.12'
@@ -71,13 +70,22 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: work/price_history.json
-          key: price-${{ github.run_id }}
-      - uses: actions/configure-pages@v5
-        if: steps.ready.outputs.ok == 'true'
-      - uses: actions/upload-pages-artifact@v3
+          key: price-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-pages-artifact@v4
         if: steps.ready.outputs.ok == 'true'
         with:
           path: site
+          include-hidden-files: true
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
       - id: deploy
-        if: steps.ready.outputs.ok == 'true'
         uses: actions/deploy-pages@v4
