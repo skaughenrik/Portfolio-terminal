@@ -29,7 +29,8 @@ jobs:
                   d = [i_.date().isoformat() for i_, x in a['Close'].items() if x == x][-3:]
                   m = t.get_history_metadata() or {}
                   w = m.get('regularMarketTime')
-                  b = t.history(period='5d', interval='60m', auto_adjust=False)
-                  print(f'fond {i}: dag {d} | marked {str(w)[:16]} {m.get("instrumentType")} {m.get("exchangeName")} | time {sorted({x.date().isoformat() for x in b.index})[-2:] if not b.empty else "tom"}')
+                  q = t.history(period='1mo', interval='1d', auto_adjust=False, prepost=False)
+                  raw = t.history(start='2026-11-30', end='2026-12-09', interval='1d', auto_adjust=False)
+                  print(f'fond {i}: dag {d} | rader {[x.date().isoformat() for x in a.index][-4:]} | start/end {[x.date().isoformat() for x in raw.index][-4:]} | marked {str(w)[:16]} {m.get("instrumentType")} {m.get("exchangeName")} pris {m.get("regularMarketPrice")}')
               except Exception as e:
                   import traceback; print(f'fond {i}: feil {type(e).__name__} {str(e)[:80]}', traceback.format_exc().splitlines()[-3][:120])
