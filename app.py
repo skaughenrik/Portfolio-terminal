@@ -189,29 +189,61 @@ def yahoo_quote(symbol):
     currency = meta.get('currency')
     if not currency:
         raise ValueError('Valuta mangler i Yahoo-data')
-    return fill_from_meta(parse_history(hist, currency, now()), meta)
+    intraday = {}
+    try:   # timesdata siste 5 dager: viser hvilke handelsdager som finnes, og tetter hull i dagsserien
+        hh = t.history(period='5d', interval='60m', auto_adjust=False, timeout=12)
+        if hh is not None and not hh.empty:
+            closes = hh['Close'].dropna()
+            intraday = {d.isoformat(): float(v) for d, v in closes.groupby(closes.index.date).last().items() if float(v) > 0}
+    except Exception:
+        pass
+    return fill_from_meta(parse_history(hist, currency, now()), meta, intraday)
 
-def fill_from_meta(q, meta):
-    """Yahoo har av og til en tom dagsstolpe (Close = NaN) for siste handelsdag, mens metadataene har
-    riktig siste kurs (regularMarketPrice/-Time). Da brukes den, merket med price_source='Yahoo siste kurs'."""
-    price, when = meta.get('regularMarketPrice'), meta.get('regularMarketTime')
+def fill_from_meta(q, meta, intraday=None):
+    """Yahoo mangler av og til sluttkursen for en handelsdag i dagsserien (raden er tom eller borte).
+    Hullene tettes i denne rekkefølgen, og datoene merkes i q['filled']:
+      1. siste kurs (regularMarketPrice) på datoen til regularMarketTime,
+      2. previousClose = offisiell sluttkurs dagen før, på forrige handelsdag (ifølge timesdataene),
+      3. siste timekurs for andre manglende handelsdager (kan avvike litt fra sluttauksjonen).
+    Dager som allerede har en sluttkurs i dagsserien endres aldri."""
+    factor = MINOR_UNITS[meta['currency']][1] if meta.get('currency') in MINOR_UNITS else 1
+    pts = {p['date']: p['price'] for p in q['points']}
+    filled = {}
+    limit = today()
+
+    def num(v):
+        try:
+            v = float(v)
+            return v * factor if math.isfinite(v) and v > 0 else None
+        except (TypeError, ValueError):
+            return None
+    mday = None
     try:
-        price = float(price)
-        if not math.isfinite(price) or price <= 0 or when is None:
-            return q
+        when = meta.get('regularMarketTime')
         if hasattr(when, 'timestamp'):
             when = when.timestamp()
-        tz = ZoneInfo(meta.get('exchangeTimezoneName') or 'Europe/Oslo')
-        day = datetime.fromtimestamp(float(when), tz).date().isoformat()
+        if when is not None:
+            tz = ZoneInfo(meta.get('exchangeTimezoneName') or 'Europe/Oslo')
+            mday = datetime.fromtimestamp(float(when), tz).date().isoformat()
     except (TypeError, ValueError, KeyError):
+        mday = None
+    price, prev_close = num(meta.get('regularMarketPrice')), num(meta.get('previousClose'))
+    if mday and mday <= limit and price and mday not in pts:
+        filled[mday] = price
+    if mday and prev_close:
+        days = sorted(d for d in set(intraday or {}) | set(pts) | set(filled) if d < mday)
+        if days and days[-1] not in pts:
+            filled[days[-1]] = prev_close
+    for d, v in (intraday or {}).items():
+        if d <= limit and d not in pts and d not in filled:
+            filled[d] = v * factor
+    if not filled:
         return q
-    if day <= q['date'] or day > today():
-        return q
-    factor = MINOR_UNITS[meta['currency']][1] if meta.get('currency') in MINOR_UNITS else 1
-    last = {'date': q['date'], 'price': q['price']}
-    point = {'date': day, 'price': price * factor}
-    return {**q, 'price': point['price'], 'date': day, 'previous': last,
-            'points': q['points'] + [point], 'price_source': 'Yahoo siste kurs'}
+    pts.update(filled)
+    points = [{'date': d, 'price': pts[d]} for d in sorted(pts)]
+    return {**q, 'price': points[-1]['price'], 'date': points[-1]['date'],
+            'previous': points[-2] if len(points) > 1 else None, 'points': points,
+            'filled': sorted(filled), 'price_source': 'Yahoo (hull i dagsserien tettet)'}
 
 def yahoo_fx_on(currency, day):
     """NOK per enhet `currency` på `day` (sluttkurs samme dag, ellers siste før). Returnerer (kurs, dato)."""

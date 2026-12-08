@@ -593,32 +593,52 @@ class KeepNewest(unittest.TestCase):
 
 
 class FillFromMeta(unittest.TestCase):
-    """Tom siste dagsstolpe hos Yahoo: siste kurs hentes fra metadata (regularMarketPrice/-Time)."""
-    def meta(self, price, ts, cur='NOK'):
-        return {'currency': cur, 'regularMarketPrice': price, 'regularMarketTime': ts, 'exchangeTimezoneName': 'Europe/Oslo'}
+    """Hull i Yahoos dagsserie tettes med regularMarketPrice, previousClose og timesdata."""
+    def meta(self, price, ts, cur='NOK', prev=None):
+        return {'currency': cur, 'regularMarketPrice': price, 'regularMarketTime': ts, 'previousClose': prev,
+                'exchangeTimezoneName': 'Europe/Oslo'}
+
+    def ts(self, d, h=16):
+        return app.datetime.fromisoformat(d).replace(hour=h, tzinfo=app.TZ).timestamp()
 
     def test_fills_missing_last_day(self):
         q = quote('NOK', [('2026-12-02', 100), ('2026-12-03', 102)])
-        ts = app.datetime(2026, 12, 4, 16, 25, tzinfo=app.TZ).timestamp()
-        r = app.fill_from_meta(q, self.meta(105, ts))
-        self.assertEqual((r['date'], r['price'], r['price_source']), ('2026-12-04', 105, 'Yahoo siste kurs'))
+        r = app.fill_from_meta(q, self.meta(105, self.ts('2026-12-04')))
+        self.assertEqual((r['date'], r['price'], r['filled']), ('2026-12-04', 105, ['2026-12-04']))
         self.assertEqual(r['previous'], {'date': '2026-12-03', 'price': 102})
-        self.assertEqual(r['points'][-1], {'date': '2026-12-04', 'price': 105})
+
+    def test_yesterday_missing_uses_previous_close(self):
+        # som Clas Ohlson 08.12: dagsserien har fredag 549,5, mangler mandag; i dag handles det 542, previousClose 547
+        q = quote('SEK', [('2026-12-03', 513), ('2026-12-04', 549.5)])
+        intraday = {'2026-12-03': 513, '2026-12-04': 549.5, '2026-12-07': 546.5, '2026-12-08': 542}
+        app.today = lambda: '2026-12-08'
+        try:
+            r = app.fill_from_meta(q, self.meta(542, self.ts('2026-12-08', 9), 'SEK', prev=547), intraday)
+            self.assertEqual([(p['date'], p['price']) for p in r['points'][-3:]], [('2026-12-04', 549.5), ('2026-12-07', 547), ('2026-12-08', 542)])
+            self.assertEqual(r['filled'], ['2026-12-07', '2026-12-08'])
+        finally:
+            app.today = lambda: DAY
+
+    def test_other_gap_from_intraday_and_existing_close_kept(self):
+        q = quote('NOK', [('2026-12-01', 99), ('2026-12-03', 102)])
+        # previousClose (offisiell) går foran timekursen for dagen før; dagens sluttkurs i dagsserien beholdes
+        r = app.fill_from_meta(q, self.meta(102, self.ts('2026-12-03'), prev=101), {'2026-12-02': 100.5, '2026-12-03': 102.4})
+        self.assertEqual([(p['date'], p['price']) for p in r['points']], [('2026-12-01', 99), ('2026-12-02', 101), ('2026-12-03', 102)])
+        # uten previousClose brukes timekursen
+        r = app.fill_from_meta(q, self.meta(102, self.ts('2026-12-03')), {'2026-12-02': 100.5})
+        self.assertEqual(r['points'][1], {'date': '2026-12-02', 'price': 100.5})
 
     def test_minor_units_scaled(self):
         q = quote('GBP', [('2026-12-03', 2.0)])
-        ts = app.datetime(2026, 12, 4, 16, 35, tzinfo=app.TZ).timestamp()
-        self.assertAlmostEqual(app.fill_from_meta(q, self.meta(210, ts, 'GBp'))['price'], 2.10)
+        self.assertAlmostEqual(app.fill_from_meta(q, self.meta(210, self.ts('2026-12-04'), 'GBp'))['price'], 2.10)
 
-    def test_no_change_when_bar_exists_or_bad_meta(self):
+    def test_no_change_when_complete_or_bad_meta(self):
         q = quote('NOK', [('2026-12-03', 102), ('2026-12-04', 103)])
-        ts = app.datetime(2026, 12, 4, 16, 25, tzinfo=app.TZ).timestamp()
-        self.assertIs(app.fill_from_meta(q, self.meta(105, ts)), q)
+        self.assertIs(app.fill_from_meta(q, self.meta(105, self.ts('2026-12-04'), prev=102)), q)
         q2 = quote('NOK', [('2026-12-03', 102)])
-        self.assertIs(app.fill_from_meta(q2, self.meta(float('nan'), ts)), q2)
+        self.assertIs(app.fill_from_meta(q2, self.meta(float('nan'), self.ts('2026-12-04'))), q2)
         self.assertIs(app.fill_from_meta(q2, self.meta(105, None)), q2)
-        future = app.datetime(2026, 12, 7, 10, 0, tzinfo=app.TZ).timestamp()
-        self.assertIs(app.fill_from_meta(q2, self.meta(105, future)), q2)
+        self.assertIs(app.fill_from_meta(q2, self.meta(105, self.ts('2026-12-07'))), q2)   # fram i tid
 
 
 class MidnightCutoff(unittest.TestCase):
