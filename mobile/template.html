@@ -52,6 +52,10 @@ svg{width:100%;height:180px;display:block}
 .tag{font:600 9px var(--mono);border:1px solid #765223;color:#ffc56b;border-radius:3px;padding:1px 4px;margin-left:4px}
 .note{border:1px solid #765223;background:#302519;color:#ffd08a;border-radius:8px;padding:9px 11px;font-size:12px;margin-bottom:10px}
 footer{color:var(--dim);font-size:11px;margin-top:18px;line-height:1.5}
+.daysum{background:var(--panel);border:1px solid #765223;border-radius:10px;padding:10px 12px;margin-bottom:4px}
+.dsg{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin-top:8px}
+.dsg label{display:block;font:600 9px var(--mono);letter-spacing:.08em;color:var(--dim)}.dsg b{display:block;font:650 16px var(--mono);margin:3px 0 1px}.dsg span{font:12px var(--mono)}
+.r .dim{font-size:11px}
 /* PC / nettbrett på tvers: oversikt til venstre, beholdninger til høyre */
 @media (min-width:1000px){
 body{max-width:1280px;padding:28px 32px 48px;font-size:14px}
@@ -71,6 +75,7 @@ const $ = id => document.getElementById(id);
 const nf = (v, d = 0) => v == null || !isFinite(v) ? '—' : new Intl.NumberFormat('nb-NO', {minimumFractionDigits: d, maximumFractionDigits: d}).format(v);
 const sg = (v, d = 0) => v == null || !isFinite(v) ? '—' : (v > 0 ? '+' : '') + nf(v, d);
 const pc = (v, d = 2) => v == null || !isFinite(v) ? '—' : sg(v, d) + ' %';
+const kr = v => v == null || !isFinite(v) ? '—' : sg(v) + ' kr';
 const tn = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const dd = s => s ? s.slice(8, 10) + '.' + s.slice(5, 7) + '.' + s.slice(0, 4) : '';
@@ -142,12 +147,13 @@ function stats(list) {
 }
 function render() {
   const H = D.holdings.filter(h => h.value != null), total = sum(H, h => h.value);
+  for (const h of H) h.dpct = h.base > 0 && h.daily != null ? h.daily / h.base * 100 : null;   // i NOK, inkl. valuta
   const T = stats(H), S = stats(H.filter(h => h.type === 'Aksje')), F = stats(H.filter(h => h.type !== 'Aksje'));
   const eq = sum(H.filter(h => h.ac === 'Aksjer'), h => h.value) / total * 100, rent = sum(H.filter(h => h.ac === 'Renter'), h => h.value) / total * 100;
   const other = Math.max(0, 100 - eq - rent);
   const repo = D.repo || '';
   let html = `<div class="L"><div class="top"><div><div class="eyebrow">PORTEFØLJE · NOK</div><h1>${nf(total)}</h1>`
-    + `<div class="day ${tn(T.pnl)}">${sg(T.pnl)} kr · ${pc(T.pct)}</div><small>${T.date === D.daily_date ? 'i dag fra midnatt' + (T.traded < T.n ? ` · ${T.traded}/${T.n} med kurs i dag` : '') : 'siste kursdag ' + dd(T.date)} · kurser ${new Date(D.asof).toLocaleString('nb-NO', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}</small></div>`
+    + `<div class="day ${tn(T.pnl)}">${kr(T.pnl)} · ${pc(T.pct)}</div><small>${T.date === D.daily_date ? 'i dag fra midnatt' + (T.traded < T.n ? ` · ${T.traded}/${T.n} med kurs i dag` : '') : 'siste kursdag ' + dd(T.date)} · kurser ${new Date(D.asof).toLocaleString('nb-NO', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}</small></div>`
     + (D.dispatch ? `<div style="text-align:right"><button class="refresh" id="rbtn" ${busy ? 'disabled' : ''}>↻ Oppdater nå</button><br><small id="rstat"></small></div>`
       : repo ? `<a class="refresh" href="https://github.com/${repo}/actions/workflows/mobil.yml" target="_blank" rel="noopener">↻ Oppdater nå</a>` : '') + `</div>`;
   if (D.errors.length) html += `<div class="note">Kursfeil for ${D.errors.length}: ${esc(D.errors.map(e => e.split(':')[0]).join(', '))}. Sist kjente kurs brukes.</div>`;
@@ -156,7 +162,7 @@ function render() {
   html += `<div class="panel"><div class="pad"><small>Aksjer ${nf(eq, 1)} % · Renter ${nf(rent, 1)} %${other > .05 ? ` · Annet ${nf(other, 1)} %` : ''}</small><div class="alloc"><span style="width:${eq}%;background:var(--amber)"></span><span style="width:${rent}%;background:var(--blue)"></span><span style="width:${other}%;background:#55606b"></span></div>`
     + `<div class="sum" id="psum"></div></div><svg id="ch" viewBox="0 0 400 180" preserveAspectRatio="none"></svg><div class="chips" id="chips"></div></div>`;
   html += `</div><div class="R"><div class="seg" id="seg">${[['alle', 'Alle'], ['aksjer', 'Aksjer'], ['fond', 'Fond']].map(([k, l]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-  html += `<div class="sorts" id="sorts">${[['value', 'Verdi'], ['daily', 'I dag kr'], ['change', 'I dag %'], ['gain', 'Gevinst'], ['gain_pct', 'Avkastning'], ['irr', 'Årlig'], ['name', 'Navn']].map(([k, l]) => `<button data-s="${k}" class="${sort === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="list"></div>`;
+  html += `<div class="sorts" id="sorts">${[['value', 'Verdi'], ['daily', 'I dag kr'], ['dpct', 'I dag %'], ['gain', 'Gevinst'], ['gain_pct', 'Avkastning'], ['irr', 'Årlig'], ['name', 'Navn']].map(([k, l]) => `<button data-s="${k}" class="${sort === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="list"></div>`;
   html += `<footer>Oppdateres automatisk hvert kvarter i børstiden. Avkastning per periode er tidsvektet og inkluderer utbytte. Kjøp, salg og nye fond registreres i appen på Macen og publiseres derfra. <a href="pc/" style="color:var(--dim)">PC-versjon</a> · <a href="#" id="logout" style="color:var(--dim)">Logg ut</a></footer></div>`;
   $('app').innerHTML = html;
   $('chips').onclick = e => { const c = e.target.closest('[data-p]'); if (c) { per = c.dataset.p; chart(); } };
@@ -171,7 +177,7 @@ function chart() {
   const p = D.periods.find(x => x[0] === per) || D.periods.at(-1); if (!p) return;
   const pts = D.points.filter(x => x[0] >= p[3]);
   $('chips').innerHTML = ORDER.map(k => { const q = D.periods.find(x => x[0] === k); return q ? `<button class="chip ${k === per ? 'on' : ''}" data-p="${k}"><b>${k}${q[4] ? '*' : ''}</b><span class="${tn(q[1])}">${pc(q[1], 1)}</span></button>` : ''; }).join('');
-  $('psum').innerHTML = `<div><div class="big ${tn(p[1])}">${pc(p[1])}</div><small>${dd(p[3])} – ${dd(D.points.at(-1)[0])}</small></div><div style="text-align:right"><div class="big ${tn(p[2])}">${sg(p[2])} kr</div><small>inkl. utbytte · stiplet = investert</small></div>`;
+  $('psum').innerHTML = `<div><div class="big ${tn(p[1])}">${pc(p[1])}</div><small>${dd(p[3])} – ${dd(D.points.at(-1)[0])}</small></div><div style="text-align:right"><div class="big ${tn(p[2])}">${kr(p[2])}</div><small>inkl. utbytte · stiplet = investert</small></div>`;
   if (pts.length < 2) { $('ch').innerHTML = ''; return; }
   const w = 400, H = 180, t = 8, b = 16, vals = pts.flatMap(x => [x[1], x[2]]), mn = Math.min(...vals), mx = Math.max(...vals), pad = (mx - mn) * .08 || 1, lo = mn - pad, hi = mx + pad;
   const ts = pts.map(x => Date.parse(x[0])), sp = ts.at(-1) - ts[0] || 1, X = i => (ts[i] - ts[0]) / sp * w, Y = v => t + (hi - v) / (hi - lo) * (H - t - b);
@@ -181,15 +187,21 @@ function chart() {
 function list(H, total) {
   const key = h => sort === 'name' ? h.name.toLowerCase() : h[sort];
   const cmp = (a, b) => { const x = key(a), y = key(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return sort === 'name' ? (x < y ? -1 : 1) : y - x; };
+  const day = sort === 'daily' || sort === 'dpct', gainMode = sort === 'gain' || sort === 'gain_pct' || sort === 'irr';
+  const rhs = x => day
+    ? `<div class="r"><b class="${tn(x.daily)}">${kr(x.daily)}</b><span class="${tn(x.daily)}">${pc(x.dpct)}</span><br><span class="dim">${nf(x.value)}</span></div>`
+    : gainMode
+    ? `<div class="r"><b class="${tn(x.gain)}">${x.gain == null ? '—' : sg(x.gain) + ' kr'}</b><span class="${tn(x.gain_pct)}">${pc(x.gain_pct, 1)}</span><br><span class="dim">${x.irr == null ? nf(x.value) : 'årlig ' + pc(x.irr, 1)}</span></div>`
+    : `<div class="r"><b>${nf(x.value)}</b><span class="${tn(x.daily)}">${kr(x.daily)} · ${pc(x.dpct)}</span><br><span class="${tn(x.gain_pct)}">${x.gain_pct == null ? '' : 'totalt ' + pc(x.gain_pct, 0)}</span></div>`;
   const item = h => {
     const k = 'h' + h.id, op = open.has(k);
     const tags = (h.status === 'stale' || h.status === 'missing') ? `<span class="tag">${h.status === 'missing' ? 'MANGLER' : 'GAMMEL'}</span>` : '';
     return `<div class="h ${op ? 'open' : ''}" data-k="${k}"><div class="row"><div><strong>${esc(h.name)}${tags}</strong><small>${nf(h.value / total * 100, 1)} % · ${h.symbol ? esc(h.symbol) : 'manuell'}</small></div>`
-      + `<div class="r"><b>${nf(h.value)}</b><span class="${tn(h.change)}">${pc(h.change)}</span><br><span class="${tn(h.gain_pct)}">${h.gain_pct == null ? '' : 'totalt ' + pc(h.gain_pct, 0)}</span></div></div>`
-      + `<div class="det"><div class="kv"><div><label>KURS</label>${nf(h.price, 2)} ${esc(h.ccy)}<br><small>${dd(h.date)}</small></div><div><label>I DAG NOK</label><span class="${tn(h.daily)}">${sg(h.daily)}</span>${h.ccy !== 'NOK' && h.dfx ? `<br><small>valuta ${sg(h.dfx)}</small>` : ''}</div>`
+      + rhs(h) + `</div>`
+      + `<div class="det"><div class="kv"><div><label>KURS</label>${nf(h.price, 2)} ${esc(h.ccy)}<br><small>${dd(h.date)}${h.ccy !== 'NOK' && h.change != null ? ` · ${esc(h.ccy)} ${pc(h.change)}` : ''}</small></div><div><label>I DAG NOK</label><span class="${tn(h.daily)}">${sg(h.daily)}</span>${h.ccy !== 'NOK' && h.dfx ? `<br><small>valuta ${sg(h.dfx)}</small>` : ''}</div>`
       + `<div><label>ANTALL</label>${nf(h.qty, h.qty % 1 ? 3 : 0)}</div><div><label>KOSTPRIS</label>${nf(h.cost)}</div>`
       + `<div><label>UREALISERT</label><span class="${tn(h.unreal)}">${sg(h.unreal)}</span>${h.ccy !== 'NOK' && h.fg ? `<br><small>kurs ${sg(h.pg)} · valuta ${sg(h.fg)}</small>` : ''}</div><div><label>UTBYTTE</label>${h.div ? nf(h.div) : '—'}</div>`
-      + `<div><label>TOTALAVKASTNING</label><span class="${tn(h.gain)}">${sg(h.gain)} kr</span><br><small>${pc(h.gain_pct, 1)}</small></div><div><label>ÅRLIG (IRR)</label><span class="${tn(h.irr)}">${h.irr == null ? '—' : pc(h.irr, 1)}</span>${h.first ? `<br><small>siden ${dd(h.first)}</small>` : ''}</div></div>`
+      + `<div><label>TOTALAVKASTNING</label><span class="${tn(h.gain)}">${kr(h.gain)}</span><br><small>${pc(h.gain_pct, 1)}</small></div><div><label>ÅRLIG (IRR)</label><span class="${tn(h.irr)}">${h.irr == null ? '—' : pc(h.irr, 1)}</span>${h.first ? `<br><small>siden ${dd(h.first)}</small>` : ''}</div></div>`
       + (h.periods.length ? `<div class="pr">${h.periods.filter(p => !p[3] || p[0] === 'ALLE').map(p => `<span><b>${p[0]}</b><span class="${tn(p[1])}">${pc(p[1], 1)}</span></span>`).join('')}</div>` : '<small>Ingen kjøp registrert</small>') + `</div></div>`;
   };
   const groupItems = list => {
@@ -198,15 +210,18 @@ function list(H, total) {
     return out.map(x => {
       if (!x._g) return x;
       const m = g[x._g], s = stats(m);
-      return {_g: x._g, m, name: x._g, value: s.value, daily: s.pnl, change: s.pct, gain: s.gain, gain_pct: s.gpct};
+      return {_g: x._g, m, name: x._g, value: s.value, daily: s.pnl, change: s.pct, dpct: s.pct, gain: s.gain, gain_pct: s.gpct};
     }).sort(cmp).map(x => {
       if (!x._g) return item(x);
       const k = 'g' + x._g, op = open.has(k);
-      return `<div class="h grp ${op ? 'open' : ''}" data-k="${esc(k)}"><div class="row"><div><strong>${esc(x.name)}</strong><small>${nf(x.value / total * 100, 1)} % · ${x.m.length} klasser</small></div><div class="r"><b>${nf(x.value)}</b><span class="${tn(x.change)}">${pc(x.change)}</span><br><span class="${tn(x.gain_pct)}">${x.gain_pct == null ? '' : 'totalt ' + pc(x.gain_pct, 0)}</span></div></div><div class="kids">${x.m.sort(cmp).map(item).join('')}</div></div>`;
+      return `<div class="h grp ${op ? 'open' : ''}" data-k="${esc(k)}"><div class="row"><div><strong>${esc(x.name)}</strong><small>${nf(x.value / total * 100, 1)} % · ${x.m.length} klasser</small></div>${rhs(x)}</div><div class="kids">${x.m.sort(cmp).map(item).join('')}</div></div>`;
     });
   };
-  const sect = (label, l) => { const s = stats(l); return l.length ? `<div class="sect">${label}<span class="${tn(s.pnl)}">${nf(s.value)} · ${pc(s.pct)}</span></div>` + groupItems(l).join('') : ''; };
+  const sect = (label, l) => { const s = stats(l); return l.length ? `<div class="sect">${label}<span class="${tn(s.pnl)}">${nf(s.value)} · ${kr(s.pnl)} · ${pc(s.pct)}</span></div>` + groupItems(l).join('') : ''; };
   const st = H.filter(h => h.type === 'Aksje'), fd = H.filter(h => h.type !== 'Aksje');
-  $('list').innerHTML = (view !== 'fond' ? sect('AKSJER', st) : '') + (view !== 'aksjer' ? sect('FOND', fd) : '');
+  const box = (l, x) => `<div><label>${l}</label><b class="${tn(x.pnl)}">${kr(x.pnl)}</b><span class="${tn(x.pnl)}">${pc(x.pct)}</span></div>`;
+  const shown = view === 'aksjer' ? st : view === 'fond' ? fd : H;
+  const daySum = day ? `<div class="daysum"><div class="eyebrow">I DAG FRA MIDNATT · NOK INKL. VALUTA</div><div class="dsg">${box(view === 'alle' ? 'TOTALT' : view.toUpperCase(), stats(shown))}${view === 'alle' ? box('AKSJER', stats(st)) + box('FOND', stats(fd)) : ''}</div></div>` : '';
+  $('list').innerHTML = daySum + (view !== 'fond' ? sect('AKSJER', st) : '') + (view !== 'aksjer' ? sect('FOND', fd) : '');
 }
 </script></body></html>
