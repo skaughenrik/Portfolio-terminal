@@ -22,7 +22,7 @@ def slim(points, every=5, tail=45):
         out.append(points[-1])
     return [[p['date'], round(p['value']), round(p['invested'])] for p in out]
 
-def snapshot(app, st, s):
+def snapshot(app, st, s, details=None):
     H = []
     for h in st['holdings']:
         p = h.get('perf') or {}
@@ -30,6 +30,8 @@ def snapshot(app, st, s):
             d = app.history_view(s, only=h['id'])
         except Exception:
             d = {'periods': []}
+        if details is not None and d.get('points') is not None:
+            details[h['id']] = d
         H.append({'id': h['id'], 'name': h['name'], 'type': h['type'], 'ac': h.get('asset_class') or ('Aksjer' if h['type'] == 'Aksje' else ''),
                   'group': h.get('group') or '', 'symbol': h.get('symbol') or '', 'ccy': h['currency'], 'qty': h['quantity'],
                   'price': h.get('price'), 'date': h.get('date'), 'change': h.get('change'), 'daily': h.get('daily_pnl'),
@@ -46,6 +48,26 @@ def snapshot(app, st, s):
             'repo': os.environ.get('GITHUB_REPOSITORY', ''),
             # token som bare kan starte oppdateringen (Actions), ligger kryptert sammen med dataene
             'dispatch': os.environ.get('PORTFOLIO_DISPATCH_TOKEN', '')}
+
+def desktop(st, details, snap, password):
+    """PC-versjonen (site/pc/): Mac-appens egen side (static/) med web.js, som leser kryptert data.json i stedet for /api/."""
+    import gzip, re, shutil
+    pc = SITE / 'pc'
+    pc.mkdir(parents=True, exist_ok=True)
+    for f in ('app.js', 'style.css'):
+        shutil.copy(ROOT / 'static' / f, pc / f)
+    shutil.copy(Path(__file__).parent / 'web.js', pc / 'web.js')
+    html = (ROOT / 'static' / 'index.html').read_text()
+    html = re.sub(r'(href|src)="/(style\.css|app\.js)', r'\1="\2', html)
+    html = html.replace('<script src="app.js', '<script src="web.js?v=1"></script><script src="app.js', 1)
+    html = html.replace('<head>', '<head><meta name="robots" content="noindex,nofollow">', 1)
+    (pc / 'index.html').write_text(html)
+    payload = {'state': st, 'details': details, 'repo': snap['repo'], 'dispatch': snap['dispatch']}
+    raw = gzip.compress(json.dumps(payload, ensure_ascii=False, separators=(',', ':'), default=str).encode(), 6)
+    box = crypto.encrypt(raw, password)
+    box['gz'] = True
+    (pc / 'data.json').write_text(json.dumps(box))
+    print(f"  PC-versjon: {len(raw) // 1024} KB komprimert, {len(details)} beholdninger med historikk")
 
 def seed_newer(cache, password):
     """True når Macens kurshistorikk er nyere enn den GitHub har lagret selv."""
@@ -74,12 +96,14 @@ def main():
         print('Kursoppdatering feilet:', e)
         st = app.state(app.load())
     s = app.load()
-    snap = snapshot(app, st, s)
+    details = {}
+    snap = snapshot(app, st, s, details)
     box = crypto.encrypt(json.dumps(snap, ensure_ascii=False, separators=(',', ':')).encode(), password)
     SITE.mkdir(parents=True, exist_ok=True)
     tpl = (Path(__file__).parent / 'template.html').read_text()
     (SITE / 'index.html').write_text(tpl.replace('__PAYLOAD__', json.dumps(box)))
     (SITE / '.nojekyll').write_text('')
+    desktop(st, details, snap, password)
     (SITE / 'manifest.webmanifest').write_text(json.dumps({'name': 'Portefølje', 'short_name': 'Portefølje', 'start_url': '.', 'display': 'standalone',
                                                           'background_color': '#101316', 'theme_color': '#101316'}))
     print(f"Bygget: {len(snap['holdings'])} beholdninger, kurser {snap['asof']}, feil: {len(snap['errors'])}")

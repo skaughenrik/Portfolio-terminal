@@ -157,7 +157,7 @@ function render() {
     + `<div class="sum" id="psum"></div></div><svg id="ch" viewBox="0 0 400 180" preserveAspectRatio="none"></svg><div class="chips" id="chips"></div></div>`;
   html += `</div><div class="R"><div class="seg" id="seg">${[['alle', 'Alle'], ['aksjer', 'Aksjer'], ['fond', 'Fond']].map(([k, l]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   html += `<div class="sorts" id="sorts">${[['value', 'Verdi'], ['daily', 'I dag kr'], ['change', 'I dag %'], ['gain', 'Gevinst'], ['gain_pct', 'Avkastning'], ['irr', 'Årlig'], ['name', 'Navn']].map(([k, l]) => `<button data-s="${k}" class="${sort === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="list"></div>`;
-  html += `<footer>Oppdateres automatisk hvert kvarter i børstiden. Avkastning per periode er tidsvektet og inkluderer utbytte. Kjøp, salg og nye fond registreres i appen på Macen og publiseres derfra. <a href="#" id="logout" style="color:var(--dim)">Logg ut</a></footer></div>`;
+  html += `<footer>Oppdateres automatisk hvert kvarter i børstiden. Avkastning per periode er tidsvektet og inkluderer utbytte. Kjøp, salg og nye fond registreres i appen på Macen og publiseres derfra. <a href="pc/" style="color:var(--dim)">PC-versjon</a> · <a href="#" id="logout" style="color:var(--dim)">Logg ut</a></footer></div>`;
   $('app').innerHTML = html;
   $('chips').onclick = e => { const c = e.target.closest('[data-p]'); if (c) { per = c.dataset.p; chart(); } };
   $('seg').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { view = b.dataset.v; render(); } };
