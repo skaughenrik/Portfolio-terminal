@@ -506,15 +506,15 @@ function renderAnalysis(h, total) {
 }
 
 // Varmekart (squarified treemap): areal = markedsverdi, farge = endring.
-// Kun aktivaklasse Aksjer (enkeltaksjer og aksjefond); renter/obligasjoner og alternativt er utelatt.
+// Kun enkeltaksjer (type Aksje); alle fond (også aksjefond), renter og alternativt er utelatt.
 function drawHeatmap(all) {
-  const h = all.filter(x => assetClass(x) === 'Aksjer'), total = sum(h, x => x.value), left = all.length - h.length;
+  const h = all.filter(x => x.type === 'Aksje'), total = sum(h, x => x.value), left = all.length - h.length;
   const el = $('heatmap'), W = el.clientWidth || 900, Hh = el.clientHeight || 440;
   if (!total) { el.innerHTML = '<p class="muted">Ingen aksjer å vise.</p>'; return; }
   const metric = x => heatMode === 'day' ? x.change : x.perf?.total_return_pct;
   const lim = heatMode === 'day' ? 3 : 40;
   $('heatSub').textContent = (heatMode === 'day' ? 'Aksjer · størrelse = verdi · farge = endring i dag (kurs i egen valuta)' : 'Aksjer · størrelse = verdi · farge = totalavkastning siden kjøp, inkl. utbytte og realisert gevinst')
-    + (left ? ` · ${left} renter/alternativ utelatt` : '');
+    + (left ? ` · ${left} fond utelatt` : '');
   const items = [...h].filter(x => x.value > 0).sort((a, b) => b.value - a.value).map(x => ({x, a: x.value / total * W * Hh}));
   const rects = [];
   const worst = (row, side) => { const s = sum(row, r => r.a), mx = Math.max(...row.map(r => r.a)), mn = Math.min(...row.map(r => r.a)); return Math.max(side * side * mx / (s * s), s * s / (side * side * mn)); };
@@ -533,7 +533,7 @@ function drawHeatmap(all) {
     return `rgb(${base.map((c, j) => Math.round(c + ([r, g, b][j] - c) * (.25 + .75 * k))).join(',')})`;
   };
   el.innerHTML = rects.map(r => { const v = metric(r.x), big = r.w > 70 && r.h > 38;
-    return `<div class="cell" data-open="${esc(r.x.id)}" title="${esc(r.x.name)} · ${nf(r.x.value)} kr · ${pct(v, 1)}" style="left:${r.l}px;top:${r.t}px;width:${r.w}px;height:${r.h}px;background:${col(v)}">${big ? `<b>${esc(r.x.symbol ? r.x.symbol.split('.')[0] : r.x.name)}</b><span>${pct(v, heatMode === 'day' ? 2 : 1)}</span>` : ''}</div>`; }).join('');
+    return `<div class="cell" data-open="${esc(r.x.id)}" title="${esc(r.x.name)} · ${nf(r.x.value)} kr · ${pct(v, 1)}" style="left:${r.l}px;top:${r.t}px;width:${r.w}px;height:${r.h}px;background:${col(v)}">${big ? `<b>${esc(r.x.symbol && !/^0P/i.test(r.x.symbol) ? r.x.symbol.split('.')[0] : r.x.name)}</b><span>${pct(v, heatMode === 'day' ? 2 : 1)}</span>` : ''}</div>`; }).join('');
 }
 
 async function refresh() {
