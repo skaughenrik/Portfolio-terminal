@@ -40,10 +40,12 @@ def snapshot(app, st, s, details=None):
                   'gain': p.get('total_return'), 'gain_pct': p.get('total_return_pct'), 'irr': p.get('irr'), 'div': p.get('dividends'),
                   'cost': p.get('cost'), 'unreal': p.get('unrealized'), 'pg': p.get('price_gain'), 'fg': p.get('fx_gain'), 'real': p.get('realized'),
                   'invested': p.get('invested'), 'first': p.get('first_date'),
+                  'dom': (h.get('meta') or {}).get('domain') or '',
                   'periods': [[q['period'], round(q['twr'], 2), round(q['gain']), q['partial']] for q in d['periods']]})
     r = st['reconstructed']
     return {'asof': st.get('last_refresh'), 'daily_date': st.get('daily_date'), 'holdings': H, 'errors': st.get('errors', []),
             'periods': [[q['period'], round(q['twr'], 2), round(q['gain']), q['from'], q['partial']] for q in r['periods']],
+            'bench': (r.get('benchmark') or {}).get('periods') or {}, 'bench_name': (r.get('benchmark') or {}).get('name') or '',
             'points': slim(r['points']), 'irr': (st.get('performance') or {}).get('irr'), 'version': st.get('version'),
             'repo': os.environ.get('GITHUB_REPOSITORY', ''),
             # token som bare kan starte oppdateringen (Actions), ligger kryptert sammen med dataene
@@ -105,7 +107,7 @@ def main():
     (SITE / '.nojekyll').write_text('')
     desktop(st, details, snap, password)
     (SITE / 'manifest.webmanifest').write_text(json.dumps({'name': 'Portefølje', 'short_name': 'Portefølje', 'start_url': '.', 'display': 'standalone',
-                                                          'background_color': '#101316', 'theme_color': '#101316'}))
+                                                          'background_color': '#0a0a0b', 'theme_color': '#0a0a0b'}))
     print(f"Bygget: {len(snap['holdings'])} beholdninger, kurser {snap['asof']}, feil: {len(snap['errors'])}")
     # Kursdatoer per type (uten navn/symboler: loggen er offentlig)
     from collections import Counter

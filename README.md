@@ -29,6 +29,13 @@ Alternativt kan du åpne START.command direkte hvis macOS tillater det. Ingen ap
 - **Historisk verdi og avkastning:** Når kjøpene er registrert, regner appen ut porteføljeverdien hver handelsdag bakover i tid med kurshistorikk fra Yahoo (hentes ved første kursoppdatering hver dag og lagres i `data/price_history.json`, som kan slettes og bygges på nytt). Grafen har periodene 1U, 1M, 3M, YTD (fra 31.12 i fjor), 6M, 1Å, 2Å, 3Å, 5Å og ALLE, og den stiplede linjen viser netto investert. Periodeknappene under grafen viser tidsvektet avkastning (kjøp og salg påvirker ikke prosenten, utbytte teller som avkastning), og valgt periode viser resultat i kroner og årlig avkastning for perioder over ett år. Hold musen over grafen for verdien en bestemt dag.
 - Verdiendring siden første observasjon inkluderer kjøp/salg og er IKKE investeringsavkastning. Appen registrerer ennå ikke transaksjoner, utbytte som kontantstrøm, innskudd, skatt eller kostpris.
 
+## Nytt i v2.0
+- **Nytt utseende:** mørk app-stil med stort totalbeløp, dagens endring som grønn/rød pille, ren graf og faner: Oversikt, Analyse, Utbytte og Transaksjoner. Hver beholdning har et rundt ikon med firmalogo (fra selskapets nettside via Yahoo) eller initialer. Under *Rediger* kan du skrive inn nettsiden selv, f.eks. for fond.
+- **Sammenlign med Oslo Børs:** Grafen viser hva Oslo Børs hovedindeks har gjort i samme periode. Trykk *Sammenlign med Oslo Børs* for å se porteføljens tidsvektede avkastning og indeksen i prosent i samme graf.
+- **Analyse:** fordeling etter aktivaklasse, type, valuta, konto, sektor og land (fra Yahoo), største posisjoner og et varmekart (størrelse = verdi, farge = endring i dag eller totalavkastning).
+- **Utbytte:** mottatt per år og måned, siste 12 måneder, forventet neste 12 måneder (estimat fra Yahoo), direkteavkastning og kommende ex-datoer.
+- **Transaksjoner og import:** alle transaksjoner i én liste med filter. *Importer CSV* leser transaksjonseksporten fra Nordnet (Transaksjoner og notaer → Eksporter) og lignende filer fra andre meglere. Du ser alle linjene før noe lagres, velger beholdning der appen ikke fant den, og linjer som allerede finnes er ikke valgt.
+
 ## Utvikling
 - Koden er i Git. Personlige data (`data/`, backup-mapper) er utelatt via `.gitignore`.
 - `bash TEST.command` kjører testene med syntetiske data.

@@ -388,7 +388,10 @@ class Reconstructed(unittest.TestCase):
         self.s = state([holding('a', 'A.OL', 20)], {'A.OL': quote('NOK', [('2026-11-30', 110), ('2026-12-01', 121)])})
         self.cache = {'built': DAY, 'symbols': {'A.OL': {'currency': 'NOK', 'start': '2026-11-23',
                       'points': [['2026-11-23', 100], ['2026-11-24', 110], ['2026-11-25', 110], ['2026-11-26', 121],
-                                 ['2026-11-27', 121]]}}, 'fx': {}, 'errors': []}
+                                 ['2026-11-27', 121]]},
+                      app.BENCHMARK_KEY: {'currency': 'NOK', 'start': '2026-11-23', 'symbol': 'IDX.OL',
+                                          'points': [['2026-11-23', 1000], ['2026-11-24', 1010], ['2026-11-26', 1050], ['2026-11-27', 1100]]}},
+                      'fx': {}, 'errors': []}
         T = lambda **kw: app.save_transaction(self.s, {'holding_id': 'a', **kw})
         T(type='buy', date='2026-11-23', quantity=10, price=100)
         T(type='buy', date='2026-11-25', quantity=10, price=110)
@@ -461,6 +464,205 @@ class Reconstructed(unittest.TestCase):
         c = app.rebuild_cache(self.s, lambda sym, start: ('NOK', [['2026-11-23', 100.0]]))
         self.assertEqual(c['symbols']['A.OL']['start'], '2026-11-23')
         self.assertEqual(c['errors'], [])
+
+    def test_twr_index_matches_periods(self):
+        pts = app.portfolio_series(self.s, self.cache, '2026-11-27')['points']
+        idx = app.twr_index(pts)
+        # Håndregnet: 1 · 1,1 · (2200−1100−1100)/2200=0 → 1,1 · 1,1 → 1,21 · 1,21
+        for a, b in zip(idx, [1.0, 1.1, 1.1, 1.21, 1.21]):
+            self.assertAlmostEqual(a, b)
+        per = {x['period']: x for x in app.period_returns(pts, '2026-12-01')}
+        self.assertAlmostEqual((idx[-1] / idx[1] - 1) * 100, per['1U']['twr'])    # fra 24.11
+
+    def test_benchmark_periods(self):
+        view = app.history_view(self.s, self.cache, '2026-12-01')
+        b = view['benchmark']
+        self.assertEqual(b['symbol'], 'IDX.OL')
+        self.assertAlmostEqual(b['periods']['ALLE'], 10.0)                      # 1100 / 1000 − 1
+        self.assertAlmostEqual(b['periods']['1U'], (1100 / 1010 - 1) * 100)     # fra 24.11
+        self.assertEqual(b['levels'], [1000, 1010, 1010, 1050, 1100, 1100, 1100])   # 25.11 bruker 24.11; 30.11 og 1.12 bruker 27.11
+        self.assertIsNone(app.history_view(self.s, self.cache, '2026-12-01', only='a')['benchmark'])
+        self.assertIsNone(app.history_view(self.s, {**self.cache, 'symbols': {'A.OL': self.cache['symbols']['A.OL']}}, '2026-12-01')['benchmark'])
+
+    def test_benchmark_fallback_and_failure(self):
+        def fetch(sym, start):
+            if sym == 'OSEBX.OL':
+                raise ValueError('ukjent')
+            return 'NOK', [['2026-11-23', 5.0]]
+        old = app.BENCHMARK_SYMBOLS
+        app.BENCHMARK_SYMBOLS = ['OSEBX.OL', 'ALT.OL']
+        try:
+            c = app.rebuild_cache(self.s, fetch)
+            self.assertEqual(c['symbols'][app.BENCHMARK_KEY]['symbol'], 'ALT.OL')
+            c = app.rebuild_cache(self.s, lambda sym, start: (_ for _ in ()).throw(ValueError('nei')) if sym != 'A.OL' else ('NOK', [['2026-11-23', 1.0]]))
+            self.assertTrue(any(e.startswith('Indeks:') for e in c['errors']))
+            c['built'] = DAY
+            self.assertFalse(app.cache_stale(self.s, c, DAY))     # ikke bygg på nytt hele dagen fordi indeksen feilet
+        finally:
+            app.BENCHMARK_SYMBOLS = old
+
+
+class Import(unittest.TestCase):
+    HEAD = ['Id', 'Bokføringsdag', 'Handelsdag', 'Oppgjørsdag', 'Portefølje', 'Transaksjonstype', 'Verdipapir', 'ISIN', 'Antall', 'Kurs',
+            'Rente', 'Totale Avgifter', 'Valuta', 'Beløp', 'Valuta', 'Kjøpsverdi', 'Valuta', 'Resultat', 'Valuta', 'Totalt antall',
+            'Saldo', 'Vekslingskurs', 'Transaksjonstekst', 'Makuleringsdato']
+
+    def csv(self, rows):
+        line = lambda r: '\t'.join(r)
+        body = [line(self.HEAD)] + [line([r.get('id', ''), r['d'], r['d'], r['d'], '123', r['t'], r.get('n', ''), r.get('isin', ''), r.get('q', ''),
+                r.get('p', ''), '', r.get('fee', ''), 'NOK', r.get('a', ''), 'NOK', '', '', '', '', '', '', r.get('vk', ''), '', r.get('cx', '')]) for r in rows]
+        return ('\n'.join(body)).encode('utf-16')    # som Nordnet: UTF-16 med BOM, tabulator
+
+    def setUp(self):
+        self.s = state([holding('n', 'N.OL', 10), holding('d', 'D.CO', 100, 'DKK')],
+                       {'N.OL': quote('NOK', [('2026-12-03', 100), ('2026-12-04', 100)]), 'D.CO': quote('DKK', [('2026-12-03', 50), ('2026-12-04', 50)])},
+                       fx={'DKK': quote('NOK', [('2026-12-03', 1.6), ('2026-12-04', 1.6)])})
+        self.s['holdings'][0]['isin'] = 'NO0000000001'
+        self.s['holdings'][0]['name'] = 'Norsk ASA'
+        self.s['holdings'][1]['name'] = 'Dansk Selskab B A/S'
+
+    def test_numbers_dates_kinds(self):
+        self.assertEqual(app.import_number('1 234,56'), 1234.56)
+        self.assertEqual(app.import_number('1.234,56'), 1234.56)
+        self.assertEqual(app.import_number('-1,234.5'), -1234.5)
+        self.assertEqual(app.import_number('12,5'), 12.5)
+        self.assertIsNone(app.import_number(''))
+        self.assertEqual(app.import_date('03.12.2026'), '2026-12-03')
+        self.assertEqual(app.import_date('2026-12-03'), '2026-12-03')
+        self.assertEqual([app.import_kind(x) for x in ('KJØPT', 'SOLGT', 'UTBYTTE', 'KUPONGSKATT', 'INNSKUDD', 'TILBAKEBETALING KILDESKATT')],
+                         ['buy', 'sell', 'dividend', 'tax', None, None])
+
+    def test_preview_nordnet(self):
+        raw = self.csv([
+            {'id': '1', 'd': '2026-11-02', 't': 'KJØPT', 'n': 'Norsk ASA', 'isin': 'NO0000000001', 'q': '10', 'p': '95,5', 'fee': '49', 'a': '-1 004,00'},
+            # DKK-kjøp: 100 × 50 DKK, beløp 8 099 NOK inkl. 99 kurtasje → FX = (8 099 − 99) / 5 000 = 1,6
+            {'id': '2', 'd': '2026-11-03', 't': 'KJØPT', 'n': 'Dansk Selskab B', 'q': '100', 'p': '50', 'fee': '99', 'a': '-8 099', 'vk': '1,6'},
+            {'id': '3', 'd': '2026-11-20', 't': 'UTBYTTE', 'n': 'Dansk Selskab B', 'q': '100', 'a': '400'},
+            {'id': '4', 'd': '2026-11-20', 't': 'KUPONGSKATT', 'n': 'Dansk Selskab B', 'a': '-108'},
+            {'id': '5', 'd': '2026-11-21', 't': 'INNSKUDD', 'a': '5000'},
+            {'id': '6', 'd': '2026-11-22', 't': 'SOLGT', 'n': 'Norsk ASA', 'isin': 'NO0000000001', 'q': '1', 'p': '99', 'fee': '1', 'a': '98', 'cx': '2026-11-23'},
+        ])
+        rows = {r['line']: r for r in app.import_preview(self.s, raw)}
+        a = rows[2]
+        self.assertEqual((a['type'], a['holding_id'], a['match'], a['quantity'], a['price'], a['fx_rate'], a['fee_nok']), ('buy', 'n', 'isin', 10, 95.5, 1.0, 49))
+        b = rows[3]
+        self.assertEqual((b['holding_id'], b['match'], b['currency']), ('d', 'navn', 'DKK'))
+        self.assertAlmostEqual(b['fx_rate'], 1.6)
+        c = rows[4]
+        self.assertEqual((c['type'], c['amount_nok'], c['tax_nok']), ('dividend', 292, 108))   # netto = 400 − 108
+        self.assertNotIn(5, rows)                       # skattelinjen er slått sammen med utbyttet
+        self.assertEqual(rows[6]['skip'], 'Ikke kjøp, salg eller utbytte')
+        self.assertEqual(rows[7]['skip'], 'Makulert')
+
+    def test_save_and_duplicates(self):
+        raw = self.csv([
+            {'id': '9', 'd': '2026-11-02', 't': 'KJØPT', 'n': 'Norsk ASA', 'isin': 'NO0000000001', 'q': '10', 'p': '95,5', 'fee': '49', 'a': '-1 004'},
+            {'id': '10', 'd': '2026-11-05', 't': 'SOLGT', 'n': 'Norsk ASA', 'isin': 'NO0000000001', 'q': '4', 'p': '100', 'fee': '10', 'a': '390'},
+        ])
+        items = [r for r in app.import_preview(self.s, raw) if not r['skip']]
+        app.import_save(self.s, list(reversed(items)))      # salg før kjøp i lista: sorteres etter dato
+        txs = [t for t in self.s['transactions'] if t['holding_id'] == 'n']
+        self.assertEqual([(t['type'], t['quantity'], t['import_id']) for t in txs], [('buy', 10, '9'), ('sell', 4, '10')])
+        self.assertEqual(txs[0]['fee_nok'], 49)
+        dk = [r for r in app.import_preview(self.s, self.csv([{'d': '2026-11-03', 't': 'KJØPT', 'n': 'Dansk Selskab B', 'isin': 'DK0000000002', 'q': '1', 'p': '50', 'fee': '0', 'a': '-80'}])) if not r['skip']]
+        app.import_save(self.s, dk)
+        self.assertEqual(self.s['holdings'][1]['isin'], 'DK0000000002')          # ISIN lagres for neste import
+        again = app.import_preview(self.s, raw)
+        self.assertTrue(all(r['duplicate'] for r in again))
+        # Alt eller ingenting: salg av mer enn eid feiler, og ingenting lagres
+        n = len(self.s['transactions'])
+        bad = self.csv([{'d': '2026-11-06', 't': 'SOLGT', 'n': 'Norsk ASA', 'isin': 'NO0000000001', 'q': '50', 'p': '100', 'a': '5000'}])
+        with self.assertRaises(ValueError):
+            app.import_save(self.s, [r for r in app.import_preview(self.s, bad) if not r['skip']])
+        self.assertEqual(len(self.s['transactions']), n)
+
+    def test_semicolon_utf8_and_bad_file(self):
+        txt = 'Handelsdag;Transaksjonstype;Verdipapir;Antall;Kurs;Beløp\n03.11.2026;Kjøp;Norsk ASA;5;100,00;-500\n'
+        rows = app.import_preview(self.s, txt.encode('utf-8-sig'))
+        self.assertEqual((rows[0]['type'], rows[0]['holding_id'], rows[0]['quantity']), ('buy', 'n', 5))
+        unknown = 'Handelsdag;Transaksjonstype;Verdipapir;Antall;Kurs\n03.11.2026;Kjøp;Ukjent;5;1\n'
+        self.assertIsNone(app.import_preview(self.s, unknown.encode())[0]['holding_id'])
+        with self.assertRaises(ValueError):
+            app.import_preview(self.s, 'a,b,c\n1,2,3'.encode())
+
+
+class DividendSummary(unittest.TestCase):
+    def test_summary(self):
+        s = state([holding('a', 'A.OL', 100), holding('b', 'B.DE', 10, 'EUR'), holding('c', 'C.OL', 5)],
+                  {'A.OL': quote('NOK', [('2026-12-03', 200), ('2026-12-04', 200)]), 'B.DE': quote('EUR', [('2026-12-03', 50), ('2026-12-04', 50)]),
+                   'C.OL': quote('NOK', [('2026-12-03', 10), ('2026-12-04', 10)])},
+                  fx={'EUR': EURNOK})
+        T = lambda **kw: app.save_transaction(s, kw)
+        T(holding_id='a', type='buy', date='2024-01-02', quantity=100, price=160)
+        T(holding_id='a', type='dividend', date='2025-05-10', amount_nok=500)
+        T(holding_id='a', type='dividend', date='2026-05-10', amount_nok=700)
+        T(holding_id='a', type='dividend', date='2026-11-10', amount_nok=300)
+        r = app.rows(s, DAY)
+        meta = {'A.OL': {'div_rate': 12.0, 'div_ccy': 'NOK', 'ex_date': '2026-12-10', 'pay_date': '2026-12-20'},
+                'B.DE': {'div_rate': 2.0, 'div_ccy': 'EUR', 'ex_date': '2026-11-01'},
+                'C.OL': {'div_rate': 1.0, 'div_ccy': 'USD'}}           # annen valuta enn kursen: utelates
+        for x in r:
+            x['meta'] = app.holding_meta(x, meta)
+        app.performance(s, r, DAY)
+        d = app.dividend_summary(s, r, DAY)
+        self.assertEqual(d['by_year'], {'2025': 500, '2026': 1000})
+        self.assertEqual(d['by_month']['2026-11'], 300)
+        self.assertEqual(d['ttm'], 1000)                                  # 10.05.2026 og 10.11.2026 (> 04.12.2025)
+        f = {x['id']: x for x in d['forecast']}
+        self.assertAlmostEqual(f['a']['annual_nok'], 1200)                # 100 × 12 × 1
+        self.assertAlmostEqual(f['b']['annual_nok'], 10 * 2 * 11.7)       # 234
+        self.assertNotIn('c', f)
+        self.assertAlmostEqual(f['a']['yield'], 6.0)                      # 12 / 200
+        self.assertAlmostEqual(f['a']['yield_on_cost'], 1200 / 16000 * 100)
+        self.assertAlmostEqual(d['forecast_total'], 1434)
+        self.assertAlmostEqual(d['forward_yield'], 1434 / (20000 + 10 * 50 * 11.7) * 100)
+        self.assertEqual([u['id'] for u in d['upcoming']], ['a'])          # ex-dato 01.11 er passert
+        self.assertAlmostEqual(d['upcoming'][0]['est_nok'], 1200)
+
+    def test_meta_from_info(self):
+        m = app.meta_from_info({'website': 'https://www.x.co.uk', 'sector': 'Energy', 'country': 'United Kingdom',
+                                'currency': 'GBp', 'dividendRate': 25.0, 'exDividendDate': 1767225600})
+        self.assertEqual((m['domain'], m['sector'], m['country'], m['div_ccy']), ('x.co.uk', 'Energi', 'Storbritannia', 'GBP'))
+        self.assertAlmostEqual(m['div_rate'], 0.25)                        # pence → pund
+        self.assertEqual(m['ex_date'], '2026-01-01')
+        self.assertIsNone(app.meta_from_info({})['div_rate'])
+
+
+class Meta(unittest.TestCase):
+    def test_domain_of(self):
+        self.assertEqual(app.domain_of('https://www.example.com/om-oss'), 'example.com')
+        self.assertEqual(app.domain_of('Example.NO'), 'example.no')
+        self.assertEqual(app.domain_of('http://ir.example.co.uk'), 'ir.example.co.uk')
+        self.assertEqual(app.domain_of('ikke et domene'), '')
+        self.assertEqual(app.domain_of(None), '')
+
+    def test_refresh_meta_and_due(self):
+        s = state([holding('a', 'A.OL', 1), holding('b', 'B.OL', 1)], {})
+        self.assertEqual(app.meta_due(s, {}, DAY), ['A.OL', 'B.OL'])
+        def fetch(sym):
+            if sym == 'B.OL':
+                raise ValueError('nede')
+            return {'domain': 'a.no', 'sector': 'Energi', 'industry': '', 'country': 'Norge'}
+        m = app.refresh_meta(s, {}, fetch, DAY)
+        self.assertEqual(m['A.OL']['sector'], 'Energi')
+        self.assertIn('error', m['B.OL'])
+        self.assertEqual(app.meta_due(s, m, DAY), [])
+        self.assertEqual(app.meta_due(s, m, '2026-12-20'), ['B.OL'])          # feil prøves igjen etter 7 dager
+        self.assertEqual(app.meta_due(s, m, '2027-01-10'), ['A.OL', 'B.OL'])  # info fornyes etter 30 dager
+        # Feiler et nytt oppslag, beholdes gammel info
+        m2 = app.refresh_meta(s, m, lambda sym: (_ for _ in ()).throw(ValueError('x')), '2027-01-10')
+        self.assertEqual(m2['A.OL']['sector'], 'Energi')
+
+    def test_holding_meta_and_website(self):
+        meta = {'A.OL': {'domain': 'yahoo-side.no', 'sector': 'Finans', 'country': 'Norge', 'fetched': DAY}}
+        h = holding('a', 'A.OL', 1)
+        self.assertEqual(app.holding_meta(h, meta), {'domain': 'yahoo-side.no', 'sector': 'Finans', 'country': 'Norge', 'fetched': DAY})
+        self.assertEqual(app.holding_meta({**h, 'website': 'egen.no'}, meta)['domain'], 'egen.no')
+        s = state([], {})
+        x = app.upsert_holding(s, {'name': 'X', 'symbol': 'X.OL', 'quantity': 1, 'website': 'https://www.x-firma.no/'})
+        self.assertEqual(x['website'], 'x-firma.no')
+        with self.assertRaises(ValueError):
+            app.upsert_holding(s, {'name': 'Y', 'symbol': 'Y.OL', 'quantity': 1, 'website': 'tull tull'})
 
 
 if __name__ == '__main__':
