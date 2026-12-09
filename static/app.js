@@ -502,15 +502,19 @@ function renderAnalysis(h, total) {
   const top = [...h].sort((a, b) => b.value - a.value).slice(0, 10);
   out.push(barsCard('Største posisjoner', `Topp ${top.length} · ${nf(sum(top, x => x.value) / total * 100, 1)} % av porteføljen`, top.map(x => ({label: `<span class="inst">${avatar(x, 'sm')}${esc(x.name)}</span>`, v: x.value / total * 100, c: 'var(--accent)'}))));
   $('analysis').innerHTML = out.join('');
-  drawHeatmap(h, total);
+  drawHeatmap(h);
 }
 
 // Varmekart (squarified treemap): areal = markedsverdi, farge = endring.
-function drawHeatmap(h, total) {
+// Kun aktivaklasse Aksjer (enkeltaksjer og aksjefond); renter/obligasjoner og alternativt er utelatt.
+function drawHeatmap(all) {
+  const h = all.filter(x => assetClass(x) === 'Aksjer'), total = sum(h, x => x.value), left = all.length - h.length;
   const el = $('heatmap'), W = el.clientWidth || 900, Hh = el.clientHeight || 440;
+  if (!total) { el.innerHTML = '<p class="muted">Ingen aksjer å vise.</p>'; return; }
   const metric = x => heatMode === 'day' ? x.change : x.perf?.total_return_pct;
   const lim = heatMode === 'day' ? 3 : 40;
-  $('heatSub').textContent = heatMode === 'day' ? 'Størrelse = verdi · farge = endring i dag (kurs i egen valuta)' : 'Størrelse = verdi · farge = totalavkastning siden kjøp';
+  $('heatSub').textContent = (heatMode === 'day' ? 'Aksjer · størrelse = verdi · farge = endring i dag (kurs i egen valuta)' : 'Aksjer · størrelse = verdi · farge = totalavkastning siden kjøp, inkl. utbytte og realisert gevinst')
+    + (left ? ` · ${left} renter/alternativ utelatt` : '');
   const items = [...h].filter(x => x.value > 0).sort((a, b) => b.value - a.value).map(x => ({x, a: x.value / total * W * Hh}));
   const rects = [];
   const worst = (row, side) => { const s = sum(row, r => r.a), mx = Math.max(...row.map(r => r.a)), mn = Math.min(...row.map(r => r.a)); return Math.max(side * side * mx / (s * s), s * s / (side * side * mn)); };
@@ -524,7 +528,7 @@ function drawHeatmap(h, total) {
     else { const ch = s / w; let x = x0; for (const r of row) { const rw = r.a / ch; rects.push({...r, l: x, t: y0, w: rw, h: ch}); x += rw; } y0 += ch; hh -= ch; }
   }
   const col = v => {
-    if (v == null) return '#2a2a30';
+    if (v == null || Math.abs(v) < .005) return '#2a2a30';
     const k = Math.min(1, Math.abs(v) / lim), [r, g, b] = v >= 0 ? [20, 158, 92] : [200, 50, 63], base = [42, 42, 48];
     return `rgb(${base.map((c, j) => Math.round(c + ([r, g, b][j] - c) * (.25 + .75 * k))).join(',')})`;
   };
